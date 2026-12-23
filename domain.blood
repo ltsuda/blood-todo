@@ -6,12 +6,12 @@ pub struct TodoId {
     priv value: i64
 }
 
-/// Wraps a stored integer identifier as a TodoId.
+/// Wraps the stored integer identifier `value` as a TodoId and returns it.
 pub fn TodoId.from_i64(value: i64) -> TodoId {
     TodoId { value }
 }
 
-/// Returns the stored integer identifier of a TodoId.
+/// Returns the integer identifier stored in `id`.
 pub fn TodoId.to_i64(id: TodoId) -> i64 {
     id.value
 }
@@ -25,7 +25,7 @@ pub enum Status {
     Completed
 }
 
-/// The lowercase storage label for a Status.
+/// Returns the lowercase storage label for `status`: "open" for Open and "completed" for Completed.
 pub fn Status.label(status: Status) -> str {
     match status {
         .Open => "open"
@@ -33,7 +33,7 @@ pub fn Status.label(status: Status) -> str {
     }
 }
 
-/// Parses a stored lowercase label into a Status.
+/// Parses `label` into a Status, returning Some(Open) for "open", Some(Completed) for "completed", and None otherwise.
 pub fn Status.from_label(label: str) -> Option<Status> {
     match label {
         "open" => .Some(.Open)
@@ -57,7 +57,7 @@ pub enum Category {
     Finance
 }
 
-/// The lowercase storage label for a Category.
+/// Returns the lowercase storage label for `category`: "work", "personal", "home", "health", or "finance".
 pub fn Category.label(category: Category) -> str {
     match category {
         .Work => "work"
@@ -68,7 +68,7 @@ pub fn Category.label(category: Category) -> str {
     }
 }
 
-/// Parses a stored lowercase label into a Category.
+/// Parses `label` into a Category, returning the matching Category for a known lowercase label and None otherwise.
 pub fn Category.from_label(label: str) -> Option<Category> {
     match label {
         "work" => .Some(.Work)
@@ -125,7 +125,7 @@ pub enum TodoError {
     }
 }
 
-/// Trims a Title and rejects it when it is empty.
+/// Trims leading and trailing whitespace from `raw`, returns the trimmed Title, and fails with EmptyTitle when the trimmed text is empty.
 pub fn validate_title(raw: str) -> str fails { TodoError } {
     let title = raw.trim()
     if title.is_empty() {
@@ -134,7 +134,7 @@ pub fn validate_title(raw: str) -> str fails { TodoError } {
     title
 }
 
-/// Trims an optional Description and normalizes empty or whitespace-only text to absent.
+/// Trims the text in `raw` when present, returning Some(trimmed) for non-empty text and None for absent, empty, or whitespace-only input.
 pub fn normalize_description(raw: Option<str>) -> Option<str> {
     if raw is .Some(text) {
         let trimmed = text.trim()
@@ -148,7 +148,7 @@ pub fn normalize_description(raw: Option<str>) -> Option<str> {
     }
 }
 
-/// Rejects duplicate Categories and returns them in declaration order.
+/// Validates `categories`, fails with DuplicateCategory when any Category repeats, and returns the unique Categories in declaration order Work, Personal, Home, Health, Finance.
 pub fn canonical_categories(categories: [Category]) -> Vec<Category> fails { TodoError } {
     let seen: Vec<Category> = []
     for category in categories {

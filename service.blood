@@ -1,6 +1,6 @@
 namespace todo.service
 
-/// Adds a Todo after validating its input and assigning a new TodoId, Open Status, and the current UTC creation time.
+/// Validates `input`, assigns a new TodoId, Open Status, and the current UTC Unix-second creation time from Clock, stores it through TodoStore, and returns the created Todo; fails with EmptyTitle or DuplicateCategory for invalid input and TodoError.Storage when storage fails.
 pub fn add(input: todo.domain.NewTodo) -> todo.domain.Todo needs { todo.store.TodoStore, std.sys.Clock } fails { todo.domain.TodoError } {
     let title = todo.domain.validate_title(input.title)?
     let description = todo.domain.normalize_description(input.description)
@@ -9,7 +9,7 @@ pub fn add(input: todo.domain.NewTodo) -> todo.domain.Todo needs { todo.store.To
     todo.store.TodoStore.create(title, description, categories, created_at)?
 }
 
-/// Returns the Todo for the given TodoId, failing with NotFound when it does not exist.
+/// Returns the Todo with `id` through TodoStore; fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when storage fails.
 pub fn get(id: todo.domain.TodoId) -> todo.domain.Todo needs { todo.store.TodoStore } fails { todo.domain.TodoError } {
     todo.store.TodoStore.get(id)?
 }

@@ -1,6 +1,6 @@
 namespace todo.sqlite
 
-priv const SCHEMA_VERSION: i64 = 1
+priv const schema_version: i64 = 1
 
 priv fn storage_error(error: bsqlite.Error) -> todo.domain.TodoError {
     todo.domain.TodoError.Storage { message: bsqlite.error_text(error) }
@@ -59,7 +59,7 @@ priv fn apply_v1(mut db: bsqlite.Database) -> () needs { std.sys.Fs } fails { bs
     })?
 }
 
-/// Opens a SQLite file at the given path, enables foreign keys, and migrates the schema to the current version.
+/// Opens the SQLite database file at `path` for reading and writing, enables foreign keys, applies the version 1 schema when the schema version is 0, leaves version 1 unchanged, and returns the open linear Database that the caller must close; fails with TodoError.Storage when opening, migrating, or reading the schema version fails, or when the schema version is unsupported.
 pub fn open_file(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { todo.domain.TodoError } {
     let db = try {
         bsqlite.Database.open_rw(path)?
@@ -79,7 +79,7 @@ pub fn open_file(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { tod
         } catch {
             error => fail storage_error(error)
         }
-    } else if version < 0 || version > SCHEMA_VERSION {
+    } else if version < 0 || version > schema_version {
         fail todo.domain.TodoError.Storage { message: "unsupported schema version ${version}" }
     }
     db
@@ -209,12 +209,12 @@ priv fn insert_todo(
     })?
 }
 
-/// The SQLite layer implementing the TodoStore storage boundary.
+/// A TodoStore layer backed by the open `db`, guarding it with a Mutex and closing it when the provide scope exits.
 pub layer TodoStore.Sqlite(move db: bsqlite.Database): todo.store.TodoStore needs { std.sys.Fs } {
     let guarded: Mutex<bsqlite.Database> = Mutex.new(move db)
     defer close_guarded(move guarded)
 
-    /// Stores a validated Todo and returns it with its assigned TodoId.
+    /// Stores a validated Todo from `title`, `description`, `categories`, and UTC Unix-second `created_at` in `db` inside an immediate transaction, and returns the Todo with its assigned TodoId and Open Status; fails with TodoError.Storage when the transaction fails.
     fn create(title: str, description: Option<str>, categories: Vec<todo.domain.Category>, created_at: i64) -> todo.domain.Todo fails { todo.domain.TodoError } {
         guarded.with_try(|mut d: bsqlite.Database| -> todo.domain.Todo {
             try {
@@ -225,7 +225,7 @@ pub layer TodoStore.Sqlite(move db: bsqlite.Database): todo.store.TodoStore need
         })
     }
 
-    /// Returns the Todo for an id, failing with NotFound when it does not exist.
+    /// Returns the Todo with `id` from `db`; fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when reading or decoding stored data fails.
     fn get(id: todo.domain.TodoId) -> todo.domain.Todo fails { todo.domain.TodoError } {
         guarded.with_try(|mut d: bsqlite.Database| -> todo.domain.Todo {
             let found = try {

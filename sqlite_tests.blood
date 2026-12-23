@@ -1,5 +1,17 @@
 namespace todo.sqlite
 
+priv fn create_malformed_database(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("CREATE TABLE todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT, status TEXT NOT NULL, created_at INTEGER NOT NULL)")?
+    let _ = db.exec("CREATE TABLE todo_categories (todo_id INTEGER NOT NULL, category TEXT NOT NULL, PRIMARY KEY (todo_id, category))")?
+    let _ = db.exec("INSERT INTO todos(id, title, description, status, created_at) VALUES(1, 'bad status', NULL, 'paused', 0)")?
+    let _ = db.exec("INSERT INTO todos(id, title, description, status, created_at) VALUES(2, 'bad category', NULL, 'open', 0)")?
+    let _ = db.exec("INSERT INTO todo_categories(todo_id, category) VALUES(2, 'errands')")?
+    let _ = db.exec("PRAGMA user_version = 1")?
+    ()
+}
+
 test "opening a fresh file initializes the schema and persists a Todo across reopen" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         let tmp = std.test.TempDir.with_prefix("blood-todo-sqlite")?
@@ -48,5 +60,33 @@ test "opening a database with an unsupported schema version fails with Storage" 
             other => fail other,
         }
         assert rejected
+    }
+}
+
+test "unknown stored Status or Category labels fail with Storage" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-malformed")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        create_malformed_database(path)?
+        let db = todo.sqlite.open_file(path)?
+        provide { todo.sqlite.TodoStore.Sqlite(move db) } {
+            let bad_status = try {
+                let _ = todo.store.TodoStore.get(todo.domain.TodoId.from_i64(1))?
+                false
+            } catch {
+                todo.domain.TodoError.Storage { .. } => true,
+                other => fail other,
+            }
+            assert bad_status
+            let bad_category = try {
+                let _ = todo.store.TodoStore.get(todo.domain.TodoId.from_i64(2))?
+                false
+            } catch {
+                todo.domain.TodoError.Storage { .. } => true,
+                other => fail other,
+            }
+            assert bad_category
+        }
     }
 }
