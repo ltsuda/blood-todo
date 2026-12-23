@@ -53,7 +53,7 @@ test "Status and Category storage labels round-trip" {
 }
 
 test "Title validation yields a trimmed non-empty Title or EmptyTitle" {
-    verify.property(name: "title_validation", seed: 2026u64, trials: 200u64) { mut t =>
+    let proof: verify.Proof<()> = verify.check(name: "title_validation", seed: 2026u64, trials: 200u64, shrink_replays: 100u64) { mut t =>
         let raw = std.draw.utf8_str(mut t, 24u64)
         let result = title_result(raw)
         if result is .Ok(title) {
@@ -64,10 +64,11 @@ test "Title validation yields a trimmed non-empty Title or EmptyTitle" {
             false
         }
     }
+    assert proof is .Sampled { .. }
 }
 
 test "Category canonicalization is independent of input order" {
-    verify.property(name: "category_order", seed: 17u64, trials: 200u64) { mut t =>
+    let proof: verify.Proof<()> = verify.check(name: "category_order", seed: 17u64, trials: 200u64, shrink_replays: 100u64) { mut t =>
         let pool: [todo.domain.Category; 5] = [.Work, .Personal, .Home, .Health, .Finance]
         let picked: Vec<todo.domain.Category> = []
         let count = t.uint_span(1u64, 5u64)
@@ -93,4 +94,5 @@ test "Category canonicalization is independent of input order" {
             false
         }
     }
+    assert proof is .Sampled { .. }
 }
