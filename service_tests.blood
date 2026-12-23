@@ -1,0 +1,93 @@
+namespace todo.service
+
+test "add stores a validated Todo with a new TodoId and the Clock creation time" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-service")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
+            let input = todo.domain.NewTodo {
+                title: "  buy milk  ",
+                description: .Some("  2%  "),
+                categories: [.Finance, .Work],
+            }
+            let created = todo.service.add(input)?
+            assert created.title == "buy milk"
+            assert created.description == .Some("2%")
+            assert created.status == todo.domain.Status.Open
+            let want_categories: Vec<todo.domain.Category> = [.Work, .Finance]
+            assert created.categories == want_categories
+            assert created.created_at == 1_700_000_000
+            assert created.id.to_i64() > 0
+            let fetched = todo.service.get(created.id)?
+            assert fetched == created
+        }
+    }
+}
+
+test "adding two Todos assigns distinct TodoIds" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-ids")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            let first = todo.service.add(todo.domain.NewTodo { title: "first" })?
+            let second = todo.service.add(todo.domain.NewTodo { title: "second" })?
+            assert first.id != second.id
+            assert todo.service.get(first.id)? == first
+            assert todo.service.get(second.id)? == second
+        }
+    }
+}
+
+test "get fails with NotFound for a missing TodoId" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-missing")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            let result = try {
+                let _ = todo.service.get(todo.domain.TodoId.from_i64(42))?
+                false
+            } catch {
+                todo.domain.TodoError.NotFound => true,
+                other => fail other,
+            }
+            assert result
+        }
+    }
+}
+
+test "add surfaces Title and Category validation errors" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-validation")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            let empty_title = try {
+                let _ = todo.service.add(todo.domain.NewTodo { title: "   " })?
+                false
+            } catch {
+                todo.domain.TodoError.EmptyTitle => true,
+                other => fail other,
+            }
+            assert empty_title
+            let duplicate_categories = try {
+                let _ = todo.service.add(todo.domain.NewTodo {
+                    title: "duplicate",
+                    categories: [.Work, .Home, .Work],
+                })?
+                false
+            } catch {
+                todo.domain.TodoError.DuplicateCategory => true,
+                other => fail other,
+            }
+            assert duplicate_categories
+        }
+    }
+}

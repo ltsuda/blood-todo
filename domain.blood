@@ -1,0 +1,168 @@
+namespace todo.domain
+
+/// The opaque identifier of a Todo, assigned when the Todo is added.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct TodoId {
+    priv value: i64
+}
+
+/// Wraps a stored integer identifier as a TodoId.
+pub fn TodoId.from_i64(value: i64) -> TodoId {
+    TodoId { value }
+}
+
+/// Returns the stored integer identifier of a TodoId.
+pub fn TodoId.to_i64(id: TodoId) -> i64 {
+    id.value
+}
+
+/// Whether a Todo is Open or Completed.
+@derive(Copy, Eq, Show)
+pub enum Status {
+    /// The Todo is still open.
+    Open
+    /// The Todo has been completed.
+    Completed
+}
+
+/// The lowercase storage label for a Status.
+pub fn Status.label(status: Status) -> str {
+    match status {
+        .Open => "open"
+        .Completed => "completed"
+    }
+}
+
+/// Parses a stored lowercase label into a Status.
+pub fn Status.from_label(label: str) -> Option<Status> {
+    match label {
+        "open" => .Some(.Open)
+        "completed" => .Some(.Completed)
+        _ => .None
+    }
+}
+
+/// One of the fixed labels a Todo may carry.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum Category {
+    /// Work-related tasks.
+    Work
+    /// Personal tasks.
+    Personal
+    /// Home-related tasks.
+    Home
+    /// Health-related tasks.
+    Health
+    /// Finance-related tasks.
+    Finance
+}
+
+/// The lowercase storage label for a Category.
+pub fn Category.label(category: Category) -> str {
+    match category {
+        .Work => "work"
+        .Personal => "personal"
+        .Home => "home"
+        .Health => "health"
+        .Finance => "finance"
+    }
+}
+
+/// Parses a stored lowercase label into a Category.
+pub fn Category.from_label(label: str) -> Option<Category> {
+    match label {
+        "work" => .Some(.Work)
+        "personal" => .Some(.Personal)
+        "home" => .Some(.Home)
+        "health" => .Some(.Health)
+        "finance" => .Some(.Finance)
+        _ => .None
+    }
+}
+
+/// A tracked task with an identity, title, optional description, status, categories, and creation time.
+@derive(Eq, Show)
+pub struct Todo {
+    /// The opaque identifier assigned when the Todo is added.
+    pub id: TodoId
+    /// The trimmed, non-empty text naming the Todo.
+    pub title: str
+    /// The optional trimmed detail text, absent when cleared.
+    pub description: Option<str>
+    /// Whether the Todo is Open or Completed.
+    pub status: Status
+    /// The deduplicated Categories in declaration order.
+    pub categories: Vec<Category>
+    /// The creation time as UTC Unix seconds.
+    pub created_at: i64
+}
+
+/// The input needed to add a Todo.
+pub struct NewTodo {
+    /// The Title to validate and trim.
+    pub title: str
+    /// The optional Description to normalize.
+    pub description: Option<str> = .None
+    /// The Categories to validate and canonicalize.
+    pub categories: Vec<Category> = []
+}
+
+/// Every failure the Todo domain reports.
+@derive(Eq, Show)
+pub enum TodoError {
+    /// The Title was empty or whitespace-only after trimming.
+    EmptyTitle
+    /// The Category list repeated a Category.
+    DuplicateCategory
+    /// A calendar-day filter was not a real date.
+    InvalidDate
+    /// No Todo exists for the requested TodoId.
+    NotFound
+    /// The storage adapter failed.
+    Storage {
+        /// The storage error description.
+        message: str
+    }
+}
+
+/// Trims a Title and rejects it when it is empty.
+pub fn validate_title(raw: str) -> str fails { TodoError } {
+    let title = raw.trim()
+    if title.is_empty() {
+        fail .EmptyTitle
+    }
+    title
+}
+
+/// Trims an optional Description and normalizes empty or whitespace-only text to absent.
+pub fn normalize_description(raw: Option<str>) -> Option<str> {
+    if raw is .Some(text) {
+        let trimmed = text.trim()
+        if trimmed.is_empty() {
+            .None
+        } else {
+            .Some(trimmed)
+        }
+    } else {
+        .None
+    }
+}
+
+/// Rejects duplicate Categories and returns them in declaration order.
+pub fn canonical_categories(categories: [Category]) -> Vec<Category> fails { TodoError } {
+    let seen: Vec<Category> = []
+    for category in categories {
+        if seen.contains(category) {
+            fail .DuplicateCategory
+        }
+        seen.push(category)
+    }
+    let ordered: Vec<Category> = []
+    let declaration_order: [Category; 5] = [.Work, .Personal, .Home, .Health, .Finance]
+    for category in declaration_order {
+        if seen.contains(category) {
+            ordered.push(category)
+        }
+    }
+    ordered
+}

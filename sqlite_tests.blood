@@ -1,0 +1,52 @@
+namespace todo.sqlite
+
+test "opening a fresh file initializes the schema and persists a Todo across reopen" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-sqlite")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let first = todo.sqlite.open_file(path)?
+        let created = provide { todo.sqlite.TodoStore.Sqlite(move first) } {
+            let categories: Vec<todo.domain.Category> = [.Work, .Home]
+            todo.store.TodoStore.create("buy milk", .Some("2%"), categories, 1_700_000_000)?
+        }
+        assert created.title == "buy milk"
+        assert created.description == .Some("2%")
+        assert created.status == todo.domain.Status.Open
+        assert created.created_at == 1_700_000_000
+        let want_categories: Vec<todo.domain.Category> = [.Work, .Home]
+        assert created.categories == want_categories
+        let second = todo.sqlite.open_file(path)?
+        provide { todo.sqlite.TodoStore.Sqlite(move second) } {
+            let loaded = todo.store.TodoStore.get(created.id)?
+            assert loaded == created
+        }
+    }
+}
+
+test "opening a database with an unsupported schema version fails with Storage" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-version")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = bsqlite.Database.open_rw(path)?
+        try {
+            let _ = db.exec("PRAGMA user_version = 2")?
+        } catch {
+            error => {
+                bsqlite.Database.close(move db)
+                fail error
+            }
+        }
+        bsqlite.Database.close(move db)
+        let rejected = try {
+            let opened = todo.sqlite.open_file(path)?
+            bsqlite.Database.close(move opened)
+            false
+        } catch {
+            todo.domain.TodoError.Storage { .. } => true,
+            other => fail other,
+        }
+        assert rejected
+    }
+}
