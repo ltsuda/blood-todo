@@ -1,0 +1,96 @@
+namespace todo.domain
+
+priv fn title_result(raw: str) -> Result<str, todo.domain.TodoError> {
+    try {
+        .Ok(todo.domain.validate_title(raw)?)
+    } catch {
+        error => .Err(error)
+    }
+}
+
+priv fn categories_result(
+    categories: Vec<todo.domain.Category>,
+) -> Result<Vec<todo.domain.Category>, todo.domain.TodoError> {
+    try {
+        .Ok(todo.domain.canonical_categories(categories)?)
+    } catch {
+        error => .Err(error)
+    }
+}
+
+test "Title is trimmed" {
+    assert todo.domain.validate_title("  buy milk  ")? == "buy milk"
+}
+
+test "empty and whitespace-only Titles fail with EmptyTitle" {
+    assert title_result("") is .Err(.EmptyTitle)
+    assert title_result("   \t  ") is .Err(.EmptyTitle)
+}
+
+test "Description is trimmed and blank text becomes absent" {
+    assert todo.domain.normalize_description(.Some("  call mom  ")) == .Some("call mom")
+    assert todo.domain.normalize_description(.Some("   ")) == .None
+    assert todo.domain.normalize_description(.None) == .None
+}
+
+test "duplicate Categories fail with DuplicateCategory" {
+    let input: Vec<todo.domain.Category> = [.Work, .Home, .Work]
+    assert categories_result(input) is .Err(.DuplicateCategory)
+}
+
+test "Categories are canonicalized into declaration order" {
+    let input: Vec<todo.domain.Category> = [.Finance, .Work, .Home]
+    let want: Vec<todo.domain.Category> = [.Work, .Home, .Finance]
+    assert todo.domain.canonical_categories(input)? == want
+}
+
+test "Status and Category storage labels round-trip" {
+    assert todo.domain.Status.from_label(todo.domain.Status.Open.label()) == .Some(.Open)
+    assert todo.domain.Status.from_label(todo.domain.Status.Completed.label()) == .Some(.Completed)
+    assert todo.domain.Category.from_label(todo.domain.Category.Finance.label()) == .Some(.Finance)
+    assert todo.domain.Category.from_label("unknown") == .None
+    assert todo.domain.Status.from_label("unknown") == .None
+}
+
+test "Title validation yields a trimmed non-empty Title or EmptyTitle" {
+    verify.property(name: "title_validation", seed: 2026u64, trials: 200u64) { mut t =>
+        let raw = std.draw.utf8_str(mut t, 24u64)
+        let result = title_result(raw)
+        if result is .Ok(title) {
+            !title.is_empty() && title == raw.trim() && title.trim() == title
+        } else if result is .Err(.EmptyTitle) {
+            raw.trim().is_empty()
+        } else {
+            false
+        }
+    }
+}
+
+test "Category canonicalization is independent of input order" {
+    verify.property(name: "category_order", seed: 17u64, trials: 200u64) { mut t =>
+        let pool: [todo.domain.Category; 5] = [.Work, .Personal, .Home, .Health, .Finance]
+        let picked: Vec<todo.domain.Category> = []
+        let count = t.uint_span(1u64, 5u64)
+        for i in 0..count {
+            let position = t.pick(picked.len() + 1)
+            picked.push(pool[i])
+            let j = picked.len() - 1
+            while j > position {
+                picked.swap(j, j - 1)
+                j -= 1
+            }
+        }
+        let want: Vec<todo.domain.Category> = []
+        for category in pool {
+            if picked.contains(category) {
+                want.push(category)
+            }
+        }
+        let result = categories_result(picked)
+        if result is .Ok(got) {
+            got == want
+        } else {
+            false
+        }
+    }
+}

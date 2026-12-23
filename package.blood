@@ -1,0 +1,11 @@
+Package {
+    name: "todo"
+    version: "0.1.0"
+    toolchain: "0.0.20"
+    deps: [
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

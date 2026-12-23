@@ -1,0 +1,9 @@
+namespace todo.store
+
+/// The storage boundary the Todo service depends on.
+pub service TodoStore {
+    /// Stores a validated Todo and returns it with its assigned TodoId.
+    fn create(title: str, description: Option<str>, categories: Vec<todo.domain.Category>, created_at: i64) -> todo.domain.Todo fails { todo.domain.TodoError }
+    /// Returns the Todo for an id, failing with NotFound when it does not exist.
+    fn get(id: todo.domain.TodoId) -> todo.domain.Todo fails { todo.domain.TodoError }
+}
