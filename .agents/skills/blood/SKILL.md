@@ -2,12 +2,13 @@
 description: Write, test and ship Blood code, or work on the Blood compiler. Use when a task touches `.blood` files, a `package.blood` or `workspace.blood`, a Blood store directory, `@derive`, the compiler under `compiler/`, or a Blood diagnostic that needs decoding.
 metadata:
     github-path: skills/blood
-    github-ref: refs/tags/v0.0.19
+    github-ref: refs/tags/v0.0.21
     github-repo: https://github.com/anomalyco/blood
     github-repo-id: "1493371032"
-    github-tree-sha: 0440af13c8a6793a717b94df6445cf5e1d84c82d
+    github-tree-sha: 1b140aca4c8f7e2ab2faafed2a020fa907a25624
 name: blood
 ---
+
 # Blood
 
 Store-backed `.blood` language (`.blood/store` else `.blood/store-main`; `--db DIR` / `$BLOOD_DB`). Verdicts auto-sync disk edits on the default branch unless `--frozen`.
@@ -17,6 +18,8 @@ Store-backed `.blood` language (`.blood/store` else `.blood/store-main`; `--db D
 - **Compiler/repo work:** see `AGENTS.md`, `docs/compiler-workflow.md`, `docs/blood-style.md`, `docs/lexicon.md`.
 
 > **Pre-alpha:** No back-compat before 1.0. Crypto (`std.crypto`, `std.hash` BLAKE3, `pkg/bls`, `pkg/jwt`, `pkg/kzg`, `pkg/merkle`, `pkg/secp256k1`) and TLS (`pkg/tls`, `pkg/tls/io`, `pkg/http/tls`) are unaudited — **not for production**.
+
+The `v0.0.21` snapshot matches the syntax below.
 
 ## Write this
 
@@ -32,7 +35,7 @@ Store-backed `.blood` language (`.blood/store` else `.blood/store-main`; `--db D
 | `dbg(expr)` (stderr; banned in external deps) | ad-hoc prints |
 | `std.sys.Stdio.write_out(s)?` (in `Host`) | `std.os.print` (needs FFI) |
 | `pub fn main() -> u8`: the exit status | `std.os.exit(1)` (needs FFI) |
-| `std.os.args()[0]`: the first argument | `std.os.args()[1]` |
+| `std.os.args()[0]`: the first argument, not the program's name | `std.os.args()[1]` |
 | `.Some(x)`, `.None`, `.Ok(x)`, `.Err(e)` | `Option.Some { value: x }` |
 | `f() catch { E { .. } => v }`, `f() ?? v` | `catch { _ => () }` |
 | `f(mut x)`, `f(move x)` (dot `mut` is automatic) | `f(x)` for `mut`/`move` |
@@ -40,7 +43,7 @@ Store-backed `.blood` language (`.blood/store` else `.blood/store-main`; `--db D
 | `if x is .Some(v)`, `let .Some(v) = x else { return }` | 2-arm `match` -> `bool` |
 | `std.u64.MAX`, `fail .NotFound` | `u64::MAX`, `fail MyErr.NotFound` |
 | `'\n'`, `x + 1`, `[]`, `Map.new()` (omit inferred types) | `10u8`, `Vec.new<T>()` |
-| `x.to_u64()`, `"hi $name (${n + 1})"`, `s.push(t)` | `as`, `+` on `str` |
+| `x.to_u64()`, `"hi $name (${u.age + 1})"`, `s.push(t)` | `as`, `"$u.age"`, `+` on `str` |
 | `for i in 0..n`, `1..=n`; `match` guards `x if ...` | typed binder / range patterns |
 | `xs.filter { x => x.ok }`, `A -> B`, `ensures { r => r > 0 }` | `\|x\|`, `\|A\| -> B` |
 
@@ -155,15 +158,12 @@ Global flags: `--db`, `--store-branch` (not `test`), `--json`, `--color`, `--no-
 - **Linux arm64 (glibc 2.27+):** `install.sh`, `blood update`, and downloads of missing pinned versions use the `linux-arm64` archive when a release has one.
 - **Windows 10/11 x86-64-v3 (experimental in `0.x`):** requires PowerShell 7 (native projects also require Clang 16+, `lld-link`, MSVC C++ Build Tools, and the Windows SDK). If [Releases](https://github.com/anomalyco/blood/releases) has a Windows ZIP, download, inspect, and run `https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1` (`pwsh -File install.ps1 -Version latest`), add `$env:LOCALAPPDATA\Programs\Blood\bin` to `PATH`, and run `blood --version`. Otherwise build from source (`docs/windows-bootstrap.md` in the Blood compiler repo).
 
-**Manual verified archive install (into `~/.local/blood`):** one archive per host plus `SHA256SUMS.txt`; each archive holds `blood` and its precompiled `std-store`, which must stay together in `~/.local/blood`.
-*(Note: `v0.0.18` archives are pending publication on public `anomalyco/blood` Releases; until
-published, the download URLs below return 404 — check
-https://github.com/anomalyco/blood/releases first.)* No GitHub account or `gh` is needed:
+**Manual verified archive install (into `~/.local/blood`):** one archive per host plus `SHA256SUMS.txt`; each archive holds `blood` and its precompiled `std-store`, which must stay together in `~/.local/blood`. No GitHub account or `gh` is needed:
 
 ```sh
 (
   set -eu
-  ver=0.0.18
+  ver=0.0.21
   platform=$(uname -sm) || exit 1
   case "$platform" in
     "Darwin arm64") host=macos-arm64 ;;

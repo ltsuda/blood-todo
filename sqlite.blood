@@ -216,7 +216,7 @@ pub layer TodoStore.Sqlite(move db: bsqlite.Database): todo.store.TodoStore need
 
     /// Stores a validated Todo from `title`, `description`, `categories`, and UTC Unix-second `created_at` in `db` inside an immediate transaction, and returns the Todo with its assigned TodoId and Open Status; fails with TodoError.Storage when the transaction fails.
     fn create(title: str, description: Option<str>, categories: Vec<todo.domain.Category>, created_at: i64) -> todo.domain.Todo fails { todo.domain.TodoError } {
-        guarded.with_try(|mut d: bsqlite.Database| -> todo.domain.Todo {
+        guarded.with(|mut d: bsqlite.Database| -> todo.domain.Todo {
             try {
                 insert_todo(mut d, title, description, categories, created_at)?
             } catch {
@@ -227,7 +227,7 @@ pub layer TodoStore.Sqlite(move db: bsqlite.Database): todo.store.TodoStore need
 
     /// Returns the Todo with `id` from `db`; fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when reading or decoding stored data fails.
     fn get(id: todo.domain.TodoId) -> todo.domain.Todo fails { todo.domain.TodoError } {
-        guarded.with_try(|mut d: bsqlite.Database| -> todo.domain.Todo {
+        guarded.with(|mut d: bsqlite.Database| -> todo.domain.Todo {
             let found = try {
                 load_todo(mut d, id)?
             } catch {
