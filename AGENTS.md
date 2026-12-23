@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-GitHub Issues in `ltsuda/blood-todo` (private), managed via `gh`. See `docs/agents/issue-tracker.md`.
+GitHub Issues in `ltsuda/blood-todo`, managed via `gh`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
