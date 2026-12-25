@@ -1,7 +1,7 @@
 Package {
     name: "todo"
     version: "0.1.0"
-    toolchain: "0.0.21"
+    toolchain: "0.0.23"
     deps: [
         Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
     ]
