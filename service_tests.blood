@@ -169,14 +169,8 @@ test "edit works on a Completed Todo and preserves its Status" {
                 title: "finish report",
                 categories: [.Work],
             })?
-            todo.store.TodoStore.save(todo.domain.Todo {
-                id: created.id,
-                title: created.title.clone(),
-                description: created.description.clone(),
-                status: .Completed,
-                categories: created.categories.clone(),
-                created_at: created.created_at,
-            })?
+            let completed = todo.service.complete(created.id)?
+            assert completed.status == todo.domain.Status.Completed
             let edited = todo.service.edit(created.id, todo.domain.EditTodo {
                 title: .Some("finish quarterly report"),
                 categories: .Some([.Work, .Finance]),
@@ -301,6 +295,84 @@ test "delete fails with NotFound for a missing TodoId" {
                 other => fail other,
             }
             assert result
+        }
+    }
+}
+
+test "complete marks a Todo Completed and undo returns it to Open" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-status")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            let created = todo.service.add(todo.domain.NewTodo {
+                title: "finish report",
+                categories: [.Work],
+            })?
+            let completed = todo.service.complete(created.id)?
+            assert completed.status == todo.domain.Status.Completed
+            assert completed.id == created.id
+            assert completed.title == created.title
+            assert completed.created_at == created.created_at
+            assert todo.service.get(created.id)? == completed
+            let undone = todo.service.undo(created.id)?
+            assert undone.status == todo.domain.Status.Open
+            assert undone.id == created.id
+            assert undone.title == created.title
+            assert undone.created_at == created.created_at
+            assert todo.service.get(created.id)? == undone
+        }
+    }
+}
+
+test "repeating complete and undo succeeds without side effects" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-idempotent-status")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            let created = todo.service.add(todo.domain.NewTodo {
+                title: "repeatable",
+                description: .Some("detail"),
+                categories: [.Home, .Health],
+            })?
+            let completed = todo.service.complete(created.id)?
+            let completed_again = todo.service.complete(created.id)?
+            assert completed_again == completed
+            let undone = todo.service.undo(created.id)?
+            let undone_again = todo.service.undo(created.id)?
+            assert undone_again == undone
+            let still_open = todo.service.undo(created.id)?
+            assert still_open == created
+        }
+    }
+}
+
+test "complete and undo fail with NotFound for a missing TodoId" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-status-missing")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            let complete_missing = try {
+                let _ = todo.service.complete(todo.domain.TodoId.from_i64(42))?
+                false
+            } catch {
+                todo.domain.TodoError.NotFound => true,
+                other => fail other,
+            }
+            assert complete_missing
+            let undo_missing = try {
+                let _ = todo.service.undo(todo.domain.TodoId.from_i64(42))?
+                false
+            } catch {
+                todo.domain.TodoError.NotFound => true,
+                other => fail other,
+            }
+            assert undo_missing
         }
     }
 }
