@@ -48,3 +48,31 @@ pub fn edit(id: todo.domain.TodoId, input: todo.domain.EditTodo) -> todo.domain.
 pub fn delete(id: todo.domain.TodoId) -> () needs { todo.store.TodoStore } fails { todo.domain.TodoError } {
     todo.store.TodoStore.delete(id)?
 }
+
+priv fn set_status(id: todo.domain.TodoId, status: todo.domain.Status) -> todo.domain.Todo needs { todo.store.TodoStore } fails { todo.domain.TodoError } {
+    let existing = todo.store.TodoStore.get(id)?
+    if existing.status == status {
+        existing
+    } else {
+        let updated = todo.domain.Todo {
+            id: existing.id,
+            title: existing.title.clone(),
+            description: existing.description.clone(),
+            status,
+            categories: existing.categories.clone(),
+            created_at: existing.created_at,
+        }
+        todo.store.TodoStore.save(updated)?
+        updated
+    }
+}
+
+/// Marks the Todo with `id` Completed through TodoStore, leaves an already-Completed Todo unchanged, and returns the resulting Todo; fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when storage fails.
+pub fn complete(id: todo.domain.TodoId) -> todo.domain.Todo needs { todo.store.TodoStore } fails { todo.domain.TodoError } {
+    set_status(id, .Completed)?
+}
+
+/// Marks the Todo with `id` Open through TodoStore, leaves an already-Open Todo unchanged, and returns the resulting Todo; fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when storage fails.
+pub fn undo(id: todo.domain.TodoId) -> todo.domain.Todo needs { todo.store.TodoStore } fails { todo.domain.TodoError } {
+    set_status(id, .Open)?
+}
