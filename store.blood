@@ -10,4 +10,6 @@ pub service TodoStore {
     fn save(todo: todo.domain.Todo) -> () fails { todo.domain.TodoError }
     /// Permanently removes the Todo with `id`, including its Category rows, and returns (); fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when storage fails.
     fn delete(id: todo.domain.TodoId) -> () fails { todo.domain.TodoError }
+    /// Returns the Todos matching `filter` ordered by creation time descending and then TodoId descending, applying Title substring and UTC creation-day filters with AND semantics; fails with TodoError.Storage when storage fails or stored data is malformed.
+    fn list(filter: todo.domain.TodoFilter) -> Vec<todo.domain.Todo> fails { todo.domain.TodoError }
 }

@@ -376,3 +376,118 @@ test "complete and undo fail with NotFound for a missing TodoId" {
         }
     }
 }
+
+test "list returns Todos newest first with TodoId tie-breaking" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-list-order")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
+            let first = todo.service.add(todo.domain.NewTodo { title: "first" })?
+            let second = todo.service.add(todo.domain.NewTodo { title: "second" })?
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            let third = todo.service.add(todo.domain.NewTodo { title: "third" })?
+            let listed = todo.service.list(todo.domain.TodoFilter {})?
+            let want: Vec<todo.domain.Todo> = [third, second, first]
+            assert listed == want
+        }
+    }
+}
+
+test "list filters by case-insensitive Title substring including an empty substring" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-list-title")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            let milk = todo.service.add(todo.domain.NewTodo { title: "Buy MILK" })?
+            let bread = todo.service.add(todo.domain.NewTodo { title: "bake bread" })?
+            let matched = todo.service.list(todo.domain.TodoFilter {
+                title_contains: .Some("milk"),
+            })?
+            let want_matched: Vec<todo.domain.Todo> = [milk.clone()]
+            assert matched == want_matched
+            let all = todo.service.list(todo.domain.TodoFilter {
+                title_contains: .Some(""),
+            })?
+            let want_all: Vec<todo.domain.Todo> = [bread, milk]
+            assert all == want_all
+            let none = todo.service.list(todo.domain.TodoFilter {
+                title_contains: .Some("eggs"),
+            })?
+            assert none.is_empty()
+        }
+    }
+}
+
+test "list combines UTC creation-day and Title filters with AND semantics" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-list-day")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            std.sys.Clock.Test.advance(std.time.seconds(1_704_153_599))
+            let old_report = todo.service.add(todo.domain.NewTodo { title: "report old" })?
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            let early_report = todo.service.add(todo.domain.NewTodo { title: "report early" })?
+            std.sys.Clock.Test.advance(std.time.seconds(43_200))
+            let late_other = todo.service.add(todo.domain.NewTodo { title: "other late" })?
+            let jan2 = std.time.Date {
+                year: 2024,
+                month: std.time.Month(1),
+                day: std.time.Day(2),
+            }
+            let jan2_report = todo.service.list(todo.domain.TodoFilter {
+                title_contains: .Some("REPORT"),
+                created_on: .Some(jan2),
+            })?
+            let want_jan2_report: Vec<todo.domain.Todo> = [early_report.clone()]
+            assert jan2_report == want_jan2_report
+            let day_todos = todo.service.list(todo.domain.TodoFilter {
+                created_on: .Some(jan2),
+            })?
+            let want_day: Vec<todo.domain.Todo> = [late_other, early_report]
+            assert day_todos == want_day
+            let first_day = std.time.Date {
+                year: 2024,
+                month: std.time.Month(1),
+                day: std.time.Day(1),
+            }
+            let day_one = todo.service.list(todo.domain.TodoFilter {
+                created_on: .Some(first_day),
+            })?
+            let want_day_one: Vec<todo.domain.Todo> = [old_report]
+            assert day_one == want_day_one
+        }
+    }
+}
+
+test "list fails with InvalidDate for an impossible creation day" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-list-invalid-date")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            let impossible = std.time.Date {
+                year: 2026,
+                month: std.time.Month(2),
+                day: std.time.Day(30),
+            }
+            let result = try {
+                let _ = todo.service.list(todo.domain.TodoFilter {
+                    created_on: .Some(impossible),
+                })?
+                false
+            } catch {
+                todo.domain.TodoError.InvalidDate => true,
+                other => fail other,
+            }
+            assert result
+        }
+    }
+}
