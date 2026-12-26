@@ -107,6 +107,27 @@ pub struct NewTodo {
     pub categories: Vec<Category> = []
 }
 
+/// How an edit should change a Todo's Description.
+@derive(Eq, Show)
+pub enum DescriptionEdit {
+    /// Leave the current Description unchanged.
+    Keep
+    /// Clear the Description to absent.
+    Clear
+    /// Normalize and set the Description to the given text.
+    Set(str)
+}
+
+/// The changes to apply to an existing Todo.
+pub struct EditTodo {
+    /// The replacement Title to validate and trim, or None to keep the current Title.
+    pub title: Option<str> = .None
+    /// How to change the Description, defaulting to Keep.
+    pub description: DescriptionEdit = .Keep
+    /// The replacement Categories to validate and canonicalize, or None to keep the current Categories.
+    pub categories: Option<Vec<Category>> = .None
+}
+
 /// Every failure the Todo domain reports.
 @derive(Eq, Show)
 pub enum TodoError {

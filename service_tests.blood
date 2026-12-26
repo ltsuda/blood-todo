@@ -91,3 +91,216 @@ test "add surfaces Title and Category validation errors" {
         }
     }
 }
+
+test "edit updates Title, Description, and Categories while preserving identity, creation time, and Status" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-edit")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
+            let created = todo.service.add(todo.domain.NewTodo {
+                title: "old title",
+                description: .Some("old description"),
+                categories: [.Work],
+            })?
+            std.sys.Clock.Test.advance(std.time.seconds(1_700_000_100))
+            let edited = todo.service.edit(created.id, todo.domain.EditTodo {
+                title: .Some("  new title  "),
+                description: .Set("  new description  "),
+                categories: .Some([.Finance, .Home]),
+            })?
+            assert edited.id == created.id
+            assert edited.created_at == created.created_at
+            assert edited.status == created.status
+            assert edited.title == "new title"
+            assert edited.description == .Some("new description")
+            let want_categories: Vec<todo.domain.Category> = [.Home, .Finance]
+            assert edited.categories == want_categories
+            assert todo.service.get(created.id)? == edited
+        }
+    }
+}
+
+test "edit can keep or clear Description and clear Categories" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-edit-fields")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            let created = todo.service.add(todo.domain.NewTodo {
+                title: "original",
+                description: .Some("keep me"),
+                categories: [.Work, .Home],
+            })?
+            let renamed = todo.service.edit(created.id, todo.domain.EditTodo {
+                title: .Some("renamed"),
+            })?
+            assert renamed.title == "renamed"
+            assert renamed.description == .Some("keep me")
+            let same_categories: Vec<todo.domain.Category> = [.Work, .Home]
+            assert renamed.categories == same_categories
+            let cleared = todo.service.edit(created.id, todo.domain.EditTodo {
+                description: .Clear,
+                categories: .Some([]),
+            })?
+            assert cleared.title == "renamed"
+            assert cleared.description == .None
+            assert cleared.categories.is_empty()
+            assert todo.service.get(created.id)? == cleared
+            let blanked = todo.service.edit(created.id, todo.domain.EditTodo {
+                description: .Set("   "),
+            })?
+            assert blanked.description == .None
+        }
+    }
+}
+
+test "edit works on a Completed Todo and preserves its Status" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-edit-completed")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            let created = todo.service.add(todo.domain.NewTodo {
+                title: "finish report",
+                categories: [.Work],
+            })?
+            todo.store.TodoStore.save(todo.domain.Todo {
+                id: created.id,
+                title: created.title.clone(),
+                description: created.description.clone(),
+                status: .Completed,
+                categories: created.categories.clone(),
+                created_at: created.created_at,
+            })?
+            let edited = todo.service.edit(created.id, todo.domain.EditTodo {
+                title: .Some("finish quarterly report"),
+                categories: .Some([.Work, .Finance]),
+            })?
+            assert edited.status == todo.domain.Status.Completed
+            assert edited.id == created.id
+            assert edited.created_at == created.created_at
+            assert edited.title == "finish quarterly report"
+            let want_categories: Vec<todo.domain.Category> = [.Work, .Finance]
+            assert edited.categories == want_categories
+        }
+    }
+}
+
+test "edit fails with NotFound for a missing TodoId" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-edit-missing")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            let result = try {
+                let _ = todo.service.edit(todo.domain.TodoId.from_i64(42), todo.domain.EditTodo {
+                    title: .Some("missing"),
+                })?
+                false
+            } catch {
+                todo.domain.TodoError.NotFound => true,
+                other => fail other,
+            }
+            assert result
+        }
+    }
+}
+
+test "edit surfaces Title and Category validation errors without changing the Todo" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-edit-validation")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            let created = todo.service.add(todo.domain.NewTodo {
+                title: "keep valid",
+                categories: [.Health],
+            })?
+            let empty_title = try {
+                let _ = todo.service.edit(created.id, todo.domain.EditTodo {
+                    title: .Some("   "),
+                })?
+                false
+            } catch {
+                todo.domain.TodoError.EmptyTitle => true,
+                other => fail other,
+            }
+            assert empty_title
+            let duplicate_categories = try {
+                let _ = todo.service.edit(created.id, todo.domain.EditTodo {
+                    categories: .Some([.Work, .Home, .Work]),
+                })?
+                false
+            } catch {
+                todo.domain.TodoError.DuplicateCategory => true,
+                other => fail other,
+            }
+            assert duplicate_categories
+            assert todo.service.get(created.id)? == created
+        }
+    }
+}
+
+test "delete removes a Todo and fails with NotFound when deleting it again" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-delete")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            let created = todo.service.add(todo.domain.NewTodo {
+                title: "remove me",
+                categories: [.Personal, .Home],
+            })?
+            let deleted = try {
+                todo.service.delete(created.id)?
+                true
+            } catch {
+                other => fail other,
+            }
+            assert deleted
+            let missing = try {
+                let _ = todo.service.get(created.id)?
+                false
+            } catch {
+                todo.domain.TodoError.NotFound => true,
+                other => fail other,
+            }
+            assert missing
+            let deleted_again = try {
+                todo.service.delete(created.id)?
+                false
+            } catch {
+                todo.domain.TodoError.NotFound => true,
+                other => fail other,
+            }
+            assert deleted_again
+        }
+    }
+}
+
+test "delete fails with NotFound for a missing TodoId" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-delete-missing")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            let result = try {
+                todo.service.delete(todo.domain.TodoId.from_i64(42))?
+                false
+            } catch {
+                todo.domain.TodoError.NotFound => true,
+                other => fail other,
+            }
+            assert result
+        }
+    }
+}

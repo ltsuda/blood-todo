@@ -13,3 +13,38 @@ pub fn add(input: todo.domain.NewTodo) -> todo.domain.Todo needs { todo.store.To
 pub fn get(id: todo.domain.TodoId) -> todo.domain.Todo needs { todo.store.TodoStore } fails { todo.domain.TodoError } {
     todo.store.TodoStore.get(id)?
 }
+
+/// Applies `input` to the Todo with `id`, preserving its TodoId, creation time, and Status, and returns the updated Todo; fails with EmptyTitle or DuplicateCategory for invalid input, TodoError.NotFound when no Todo has that id, and TodoError.Storage when storage fails.
+pub fn edit(id: todo.domain.TodoId, input: todo.domain.EditTodo) -> todo.domain.Todo needs { todo.store.TodoStore } fails { todo.domain.TodoError } {
+    let existing = todo.store.TodoStore.get(id)?
+    let title = if input.title is .Some(raw) {
+        todo.domain.validate_title(raw)?
+    } else {
+        existing.title.clone()
+    }
+    let description: Option<str> = match input.description {
+        .Keep => existing.description.clone(),
+        .Clear => .None,
+        .Set(raw) => todo.domain.normalize_description(.Some(raw.clone())),
+    }
+    let categories = if input.categories is .Some(replacement) {
+        todo.domain.canonical_categories(replacement)?
+    } else {
+        existing.categories.clone()
+    }
+    let updated = todo.domain.Todo {
+        id: existing.id,
+        title,
+        description,
+        status: existing.status,
+        categories,
+        created_at: existing.created_at,
+    }
+    todo.store.TodoStore.save(updated)?
+    updated
+}
+
+/// Permanently removes the Todo with `id` through TodoStore; fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when storage fails.
+pub fn delete(id: todo.domain.TodoId) -> () needs { todo.store.TodoStore } fails { todo.domain.TodoError } {
+    todo.store.TodoStore.delete(id)?
+}
