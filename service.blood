@@ -76,3 +76,17 @@ pub fn complete(id: todo.domain.TodoId) -> todo.domain.Todo needs { todo.store.T
 pub fn undo(id: todo.domain.TodoId) -> todo.domain.Todo needs { todo.store.TodoStore } fails { todo.domain.TodoError } {
     set_status(id, .Open)?
 }
+
+/// Returns the Todos matching `filter` through TodoStore ordered by creation time descending and then TodoId descending, applying case-insensitive Title substring and UTC creation-day filters with AND semantics; fails with TodoError.InvalidDate when `created_on` is not a real date and TodoError.Storage when storage fails or stored data is malformed.
+pub fn list(filter: todo.domain.TodoFilter) -> Vec<todo.domain.Todo> needs { todo.store.TodoStore } fails { todo.domain.TodoError } {
+    let title_contains = filter.title_contains.clone()
+    let created_on: Option<std.time.Date> = if filter.created_on is .Some(day) {
+        .Some(todo.domain.validate_date(day)?)
+    } else {
+        .None
+    }
+    todo.store.TodoStore.list(todo.domain.TodoFilter {
+        title_contains,
+        created_on,
+    })?
+}
