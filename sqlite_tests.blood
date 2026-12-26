@@ -90,3 +90,48 @@ test "unknown stored Status or Category labels fail with Storage" {
         }
     }
 }
+
+test "direct TodoStore save fails with NotFound for a missing TodoId" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-save-missing")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { todo.sqlite.TodoStore.Sqlite(move db) } {
+            let result = try {
+                todo.store.TodoStore.save(todo.domain.Todo {
+                    id: todo.domain.TodoId.from_i64(42),
+                    title: "missing",
+                    description: .None,
+                    status: .Open,
+                    categories: [],
+                    created_at: 0,
+                })?
+                false
+            } catch {
+                todo.domain.TodoError.NotFound => true,
+                other => fail other,
+            }
+            assert result
+        }
+    }
+}
+
+test "direct TodoStore delete fails with NotFound for a missing TodoId" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-delete-missing-store")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { todo.sqlite.TodoStore.Sqlite(move db) } {
+            let result = try {
+                todo.store.TodoStore.delete(todo.domain.TodoId.from_i64(42))?
+                false
+            } catch {
+                todo.domain.TodoError.NotFound => true,
+                other => fail other,
+            }
+            assert result
+        }
+    }
+}
