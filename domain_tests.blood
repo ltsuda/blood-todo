@@ -96,3 +96,26 @@ test "Category canonicalization is independent of input order" {
     }
     assert proof is .Sampled { .. }
 }
+
+test "calendar day validation accepts real dates and rejects impossible dates with InvalidDate" {
+    let leap_day = std.time.Date {
+        year: 2024,
+        month: std.time.Month(2),
+        day: std.time.Day(29),
+    }
+    let valid = todo.domain.validate_date(leap_day)?
+    assert valid.year == 2024 && valid.month == 2 && valid.day == 29
+    let impossible = std.time.Date {
+        year: 2026,
+        month: std.time.Month(2),
+        day: std.time.Day(30),
+    }
+    let rejected = try {
+        let _ = todo.domain.validate_date(impossible)?
+        false
+    } catch {
+        todo.domain.TodoError.InvalidDate => true,
+        other => fail other,
+    }
+    assert rejected
+}
