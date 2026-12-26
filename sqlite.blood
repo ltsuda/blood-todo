@@ -166,6 +166,22 @@ priv fn load_todo(mut db: bsqlite.Database, id: todo.domain.TodoId) -> Option<to
     })
 }
 
+priv fn insert_categories(
+    mut db: bsqlite.Database,
+    id: todo.domain.TodoId,
+    categories: Vec<todo.domain.Category>,
+) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    for category in categories {
+        let _ = db.exec_params(
+            "INSERT INTO todo_categories(todo_id, category) VALUES(?1, ?2)",
+            [
+                bsqlite.OwnedVal.Int(id.to_i64()),
+                bsqlite.OwnedVal.text(category.label()),
+            ],
+        )?
+    }
+}
+
 priv fn insert_todo(
     mut db: bsqlite.Database,
     title: str,
@@ -189,15 +205,7 @@ priv fn insert_todo(
             ],
         )?
         let id = todo.domain.TodoId.from_i64(tx.last_insert_rowid())
-        for category in categories {
-            let _ = tx.exec_params(
-                "INSERT INTO todo_categories(todo_id, category) VALUES(?1, ?2)",
-                [
-                    bsqlite.OwnedVal.Int(id.to_i64()),
-                    bsqlite.OwnedVal.text(category.label()),
-                ],
-            )?
-        }
+        insert_categories(mut tx, id, categories.clone())?
         todo.domain.Todo {
             id,
             title: title.clone(),
@@ -206,6 +214,49 @@ priv fn insert_todo(
             categories: categories.clone(),
             created_at,
         }
+    })?
+}
+
+priv fn save_todo(mut db: bsqlite.Database, todo: todo.domain.Todo) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate(|mut tx: bsqlite.Database| -> bool {
+        let description_value = if todo.description is .Some(text) {
+            bsqlite.OwnedVal.text(text)
+        } else {
+            bsqlite.OwnedVal.Null
+        }
+        let changed = tx.exec_params(
+            "UPDATE todos SET title = ?1, description = ?2, status = ?3 WHERE id = ?4",
+            [
+                bsqlite.OwnedVal.text(todo.title),
+                description_value,
+                bsqlite.OwnedVal.text(todo.status.label()),
+                bsqlite.OwnedVal.Int(todo.id.to_i64()),
+            ],
+        )?
+        if changed == 0 {
+            false
+        } else {
+            let _ = tx.exec_params(
+                "DELETE FROM todo_categories WHERE todo_id = ?1",
+                [bsqlite.OwnedVal.Int(todo.id.to_i64())],
+            )?
+            insert_categories(mut tx, todo.id, todo.categories.clone())?
+            true
+        }
+    })?
+}
+
+priv fn delete_todo(mut db: bsqlite.Database, id: todo.domain.TodoId) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate(|mut tx: bsqlite.Database| -> bool {
+        let _ = tx.exec_params(
+            "DELETE FROM todo_categories WHERE todo_id = ?1",
+            [bsqlite.OwnedVal.Int(id.to_i64())],
+        )?
+        let changed = tx.exec_params(
+            "DELETE FROM todos WHERE id = ?1",
+            [bsqlite.OwnedVal.Int(id.to_i64())],
+        )?
+        changed > 0
     })?
 }
 
@@ -236,6 +287,34 @@ pub layer TodoStore.Sqlite(move db: bsqlite.Database): todo.store.TodoStore need
             if found is .Some(todo) {
                 todo
             } else {
+                fail .NotFound
+            }
+        })
+    }
+
+    /// Replaces the mutable fields of the existing Todo with `todo`, preserving its created_at and replacing its Category rows in `db` inside an immediate transaction; fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when the transaction fails.
+    fn save(todo: todo.domain.Todo) -> () fails { todo.domain.TodoError } {
+        guarded.with(|mut d: bsqlite.Database| -> () {
+            let saved = try {
+                save_todo(mut d, todo)?
+            } catch {
+                error => fail storage_error(error)
+            }
+            if !saved {
+                fail .NotFound
+            }
+        })
+    }
+
+    /// Permanently removes the Todo with `id` and its Category rows from `db` inside an immediate transaction; fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when the transaction fails.
+    fn delete(id: todo.domain.TodoId) -> () fails { todo.domain.TodoError } {
+        guarded.with(|mut d: bsqlite.Database| -> () {
+            let deleted = try {
+                delete_todo(mut d, id)?
+            } catch {
+                error => fail storage_error(error)
+            }
+            if !deleted {
                 fail .NotFound
             }
         })
