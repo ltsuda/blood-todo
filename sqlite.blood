@@ -137,6 +137,32 @@ priv fn load_categories(mut db: bsqlite.Database, id: todo.domain.TodoId) -> Vec
     }
 }
 
+priv fn decode_todo(
+    mut db: bsqlite.Database,
+    rows: bsqlite.RowSet,
+    row: u64,
+) -> todo.domain.Todo needs { std.sys.Fs } fails { bsqlite.Error } {
+    let stored_id = todo.domain.TodoId.from_i64(required_i64(rows, row, 0)?)
+    let title = required_text(rows, row, 1)?
+    let description = optional_text(rows, row, 2)?
+    let status_label = required_text(rows, row, 3)?
+    let status = if todo.domain.Status.from_label(status_label) is .Some(value) {
+        value
+    } else {
+        fail bsqlite.Error.Mismatch
+    }
+    let created_at = required_i64(rows, row, 4)?
+    let categories = load_categories(mut db, stored_id)?
+    todo.domain.Todo {
+        id: stored_id,
+        title,
+        description,
+        status,
+        categories,
+        created_at,
+    }
+}
+
 priv fn load_todo(mut db: bsqlite.Database, id: todo.domain.TodoId) -> Option<todo.domain.Todo> needs { std.sys.Fs } fails { bsqlite.Error } {
     let rows = db.query_params(
         "SELECT id, title, description, status, created_at FROM todos WHERE id = ?1",
@@ -145,25 +171,40 @@ priv fn load_todo(mut db: bsqlite.Database, id: todo.domain.TodoId) -> Option<to
     if rows.is_empty() {
         return .None
     }
-    let stored_id = todo.domain.TodoId.from_i64(required_i64(rows, 0, 0)?)
-    let title = required_text(rows, 0, 1)?
-    let description = optional_text(rows, 0, 2)?
-    let status_label = required_text(rows, 0, 3)?
-    let status = if todo.domain.Status.from_label(status_label) is .Some(value) {
-        value
+    .Some(decode_todo(mut db, rows, 0)?)
+}
+
+priv fn list_todos(
+    mut db: bsqlite.Database,
+    filter: todo.domain.TodoFilter,
+) -> Vec<todo.domain.Todo> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = if filter.created_on is .Some(day) {
+        let start = std.time.days_from_civil(day) * 86_400
+        let end = start + 86_400
+        db.query_params(
+            "SELECT id, title, description, status, created_at FROM todos WHERE created_at >= ?1 AND created_at < ?2 ORDER BY created_at DESC, id DESC",
+            [bsqlite.OwnedVal.Int(start), bsqlite.OwnedVal.Int(end)],
+        )?
     } else {
-        fail bsqlite.Error.Mismatch
+        db.query("SELECT id, title, description, status, created_at FROM todos ORDER BY created_at DESC, id DESC")?
     }
-    let created_at = required_i64(rows, 0, 4)?
-    let categories = load_categories(mut db, stored_id)?
-    .Some(todo.domain.Todo {
-        id: stored_id,
-        title,
-        description,
-        status,
-        categories,
-        created_at,
-    })
+    let loaded: Vec<todo.domain.Todo> = []
+    for row in 0..rows.len() {
+        let todo = decode_todo(mut db, rows, row)?
+        let matches = if filter.title_contains is .Some(raw) {
+            if raw.is_empty() {
+                true
+            } else {
+                std.text.lower(todo.title).contains(std.text.lower(raw))
+            }
+        } else {
+            true
+        }
+        if matches {
+            loaded.push(todo)
+        }
+    }
+    loaded
 }
 
 priv fn insert_categories(
@@ -316,6 +357,17 @@ pub layer TodoStore.Sqlite(move db: bsqlite.Database): todo.store.TodoStore need
             }
             if !deleted {
                 fail .NotFound
+            }
+        })
+    }
+
+    /// Returns the Todos matching `filter` from `db` ordered by creation time descending and then TodoId descending, applying Title substring and UTC creation-day filters with AND semantics; fails with TodoError.Storage when the query fails or stored data is malformed.
+    fn list(filter: todo.domain.TodoFilter) -> Vec<todo.domain.Todo> fails { todo.domain.TodoError } {
+        guarded.with(|mut d: bsqlite.Database| -> Vec<todo.domain.Todo> {
+            try {
+                list_todos(mut d, filter)?
+            } catch {
+                error => fail storage_error(error)
             }
         })
     }

@@ -135,3 +135,23 @@ test "direct TodoStore delete fails with NotFound for a missing TodoId" {
         }
     }
 }
+
+test "list surfaces malformed stored Status or Category labels as Storage" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-list-malformed")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        create_malformed_database(path)?
+        let db = todo.sqlite.open_file(path)?
+        provide { todo.sqlite.TodoStore.Sqlite(move db) } {
+            let result = try {
+                let _ = todo.store.TodoStore.list(todo.domain.TodoFilter {})?
+                false
+            } catch {
+                todo.domain.TodoError.Storage { .. } => true,
+                other => fail other,
+            }
+            assert result
+        }
+    }
+}
