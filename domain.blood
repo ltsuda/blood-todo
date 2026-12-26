@@ -177,7 +177,7 @@ pub fn normalize_description(raw: Option<str>) -> Option<str> {
     }
 }
 
-/// Returns `day` unchanged when it is a real calendar date; fails with InvalidDate when the day does not exist in its month and year.
+/// Returns a Date equal to `day` when it is a real calendar date; fails with InvalidDate when the day does not exist in its month and year.
 pub fn validate_date(day: std.time.Date) -> std.time.Date fails { TodoError } {
     let last_day = std.time.days_in_month(day.year, day.month)
     if day.day < 1 || day.day > last_day {
