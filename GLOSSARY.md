@@ -28,6 +28,14 @@ _Avoid_: Name, summary
 The optional text giving a Todo more detail; it may be cleared.
 _Avoid_: Notes, body, details
 
+**DescriptionEdit**:
+How an edit changes a Todo's Description: Keep it, Clear it, or Set it to new text.
+_Avoid_: Description patch, notes mode
+
 **TodoFilter**:
 Optional narrowing criteria for a Todo list: a case-insensitive title substring and a UTC calendar day.
 _Avoid_: Query, search params
+
+**TodoError**:
+The domain failure variants callers handle instead of message text: EmptyTitle, DuplicateCategory, InvalidDate, NotFound, Storage.
+_Avoid_: Exception, error string, panic
