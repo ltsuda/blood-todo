@@ -1,6 +1,7 @@
 namespace todo.sqlite
 
 priv const schema_version: i64 = 1
+priv const seconds_per_day: i64 = 86_400
 
 priv fn storage_error(error: bsqlite.Error) -> todo.domain.TodoError {
     todo.domain.TodoError.Storage { message: bsqlite.error_text(error) }
@@ -179,8 +180,8 @@ priv fn list_todos(
     filter: todo.domain.TodoFilter,
 ) -> Vec<todo.domain.Todo> needs { std.sys.Fs } fails { bsqlite.Error } {
     let rows = if filter.created_on is .Some(day) {
-        let start = std.time.days_from_civil(day) * 86_400
-        let end = start + 86_400
+        let start = std.time.days_from_civil(day) * seconds_per_day
+        let end = start + seconds_per_day
         db.query_params(
             "SELECT id, title, description, status, created_at FROM todos WHERE created_at >= ?1 AND created_at < ?2 ORDER BY created_at DESC, id DESC",
             [bsqlite.OwnedVal.Int(start), bsqlite.OwnedVal.Int(end)],
