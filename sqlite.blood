@@ -292,7 +292,7 @@ pub layer TodoStore.Sqlite(move db: bsqlite.Database): todo.store.TodoStore need
         })
     }
 
-    /// Replaces the mutable fields of the existing Todo with `todo`, preserving its created_at and replacing its Category rows in `db` inside an immediate transaction; fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when the transaction fails.
+    /// Replaces the mutable Title, Description, Status, and Categories of the existing Todo with those in `todo`, preserves the stored created_at, replaces its Category rows in `db` inside an immediate transaction, and returns (); fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when the transaction fails.
     fn save(todo: todo.domain.Todo) -> () fails { todo.domain.TodoError } {
         guarded.with(|mut d: bsqlite.Database| -> () {
             let saved = try {
@@ -306,7 +306,7 @@ pub layer TodoStore.Sqlite(move db: bsqlite.Database): todo.store.TodoStore need
         })
     }
 
-    /// Permanently removes the Todo with `id` and its Category rows from `db` inside an immediate transaction; fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when the transaction fails.
+    /// Permanently removes the Todo with `id` and its Category rows from `db` inside an immediate transaction and returns (); fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when the transaction fails.
     fn delete(id: todo.domain.TodoId) -> () fails { todo.domain.TodoError } {
         guarded.with(|mut d: bsqlite.Database| -> () {
             let deleted = try {

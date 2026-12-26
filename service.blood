@@ -44,7 +44,7 @@ pub fn edit(id: todo.domain.TodoId, input: todo.domain.EditTodo) -> todo.domain.
     updated
 }
 
-/// Permanently removes the Todo with `id` through TodoStore; fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when storage fails.
+/// Permanently removes the Todo with `id` through TodoStore and returns (); fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when storage fails.
 pub fn delete(id: todo.domain.TodoId) -> () needs { todo.store.TodoStore } fails { todo.domain.TodoError } {
     todo.store.TodoStore.delete(id)?
 }

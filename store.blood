@@ -6,8 +6,8 @@ pub service TodoStore {
     fn create(title: str, description: Option<str>, categories: Vec<todo.domain.Category>, created_at: i64) -> todo.domain.Todo fails { todo.domain.TodoError }
     /// Returns the Todo with `id`; fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when storage fails.
     fn get(id: todo.domain.TodoId) -> todo.domain.Todo fails { todo.domain.TodoError }
-    /// Replaces the mutable fields of the existing Todo with `todo` while preserving its created_at, and fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when storage fails.
+    /// Replaces the mutable Title, Description, Status, and Categories of the existing Todo with those in `todo`, preserves the stored created_at, and returns (); fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when storage fails.
     fn save(todo: todo.domain.Todo) -> () fails { todo.domain.TodoError }
-    /// Permanently removes the Todo with `id`, including its Category rows; fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when storage fails.
+    /// Permanently removes the Todo with `id`, including its Category rows, and returns (); fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when storage fails.
     fn delete(id: todo.domain.TodoId) -> () fails { todo.domain.TodoError }
 }
