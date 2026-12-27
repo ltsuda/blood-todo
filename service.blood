@@ -49,6 +49,7 @@ pub fn delete(id: todo.domain.TodoId) -> () needs { todo.store.TodoStore } fails
     todo.store.TodoStore.delete(id)?
 }
 
+/// Loads the Todo with `id`, returns it unchanged when its Status already equals `status`, otherwise saves a copy with `status` and returns it; fails with TodoError.NotFound when no Todo has that id and TodoError.Storage when storage fails.
 priv fn set_status(id: todo.domain.TodoId, status: todo.domain.Status) -> todo.domain.Todo needs { todo.store.TodoStore } fails { todo.domain.TodoError } {
     let existing = todo.store.TodoStore.get(id)?
     if existing.status == status {

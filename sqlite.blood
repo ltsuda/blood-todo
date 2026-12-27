@@ -1,17 +1,22 @@
 namespace todo.sqlite
 
+/// The schema version supported by this adapter.
 priv const schema_version: i64 = 1
+/// The number of seconds in one UTC calendar day used by list day-range filtering.
 priv const seconds_per_day: i64 = 86_400
 
+/// Maps the bsqlite `error` to TodoError.Storage carrying the bsqlite error text and returns it.
 priv fn storage_error(error: bsqlite.Error) -> todo.domain.TodoError {
     todo.domain.TodoError.Storage { message: bsqlite.error_text(error) }
 }
 
+/// Removes the linear Database from `guarded`, closes it, and returns (); requires `std.sys.Fs`.
 priv fn close_guarded(move guarded: Mutex<bsqlite.Database>) needs { std.sys.Fs } {
     let db = Mutex.into_inner(move guarded)
     bsqlite.Database.close(move db)
 }
 
+/// Finishes the linear prepared statement `st` on `db` and returns (); fails with the bsqlite finishing error, or with bsqlite.Error.Usage when `st` belongs to another database.
 priv fn finish_statement(move st: bsqlite.Statement, mut db: bsqlite.Database) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
     match bsqlite.Statement.finish(move st, mut db) {
         .Closed => ()
@@ -23,6 +28,7 @@ priv fn finish_statement(move st: bsqlite.Statement, mut db: bsqlite.Database) -
     }
 }
 
+/// Reads `PRAGMA user_version` from `db`, finalizes the prepared statement, and returns the integer version; fails with a bsqlite error on prepare, step, column, or finish failure, and with bsqlite.Error.Corrupt when the query does not return exactly one integer row.
 priv fn read_user_version(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
     let st = db.prepare("PRAGMA user_version")?
     let read: Result<i64, bsqlite.Error> = try {
@@ -49,6 +55,7 @@ priv fn read_user_version(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } 
     }
 }
 
+/// Creates the version 1 tables and indexes and sets `PRAGMA user_version = 1` inside an immediate transaction on `db`, returning (); fails with the bsqlite error from opening, executing, or committing the transaction.
 priv fn apply_v1(mut db: bsqlite.Database) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
     db.transaction_immediate(|mut tx: bsqlite.Database| -> () {
         let _ = tx.exec("CREATE TABLE todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT, status TEXT NOT NULL CHECK (status IN ('open', 'completed')), created_at INTEGER NOT NULL)")?
@@ -86,6 +93,7 @@ pub fn open_file(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { tod
     db
 }
 
+/// Returns the non-null integer at `column` of `row` in `rows`; fails with bsqlite.Error.Mismatch when the cell is absent, NULL, or not an integer.
 priv fn required_i64(rows: bsqlite.RowSet, row: u64, column: u64) -> i64 fails { bsqlite.Error } {
     if rows.cell(row, column) is .Some(cell) {
         if cell.as_i64() is .Some(value) {
@@ -95,6 +103,7 @@ priv fn required_i64(rows: bsqlite.RowSet, row: u64, column: u64) -> i64 fails {
     fail bsqlite.Error.Mismatch
 }
 
+/// Returns the non-null text at `column` of `row` in `rows`; fails with bsqlite.Error.Mismatch when the cell is absent, NULL, or not text.
 priv fn required_text(rows: bsqlite.RowSet, row: u64, column: u64) -> str fails { bsqlite.Error } {
     if rows.cell(row, column) is .Some(cell) {
         if cell.as_str() is .Some(text) {
@@ -104,6 +113,7 @@ priv fn required_text(rows: bsqlite.RowSet, row: u64, column: u64) -> str fails 
     fail bsqlite.Error.Mismatch
 }
 
+/// Returns Some(text) for the text at `column` of `row` in `rows` and None for NULL; fails with bsqlite.Error.Mismatch when the cell is absent or neither NULL nor text.
 priv fn optional_text(rows: bsqlite.RowSet, row: u64, column: u64) -> Option<str> fails { bsqlite.Error } {
     if rows.cell(row, column) is .Some(cell) {
         if cell.is_null() {
@@ -116,6 +126,7 @@ priv fn optional_text(rows: bsqlite.RowSet, row: u64, column: u64) -> Option<str
     fail bsqlite.Error.Mismatch
 }
 
+/// Loads the stored Category rows for the Todo `id` from `db`, parses their labels, canonicalizes them into declaration order, and returns the Categories; fails with bsqlite.Error.Mismatch when a label is unknown or duplicated, and propagates bsqlite query errors.
 priv fn load_categories(mut db: bsqlite.Database, id: todo.domain.TodoId) -> Vec<todo.domain.Category> needs { std.sys.Fs } fails { bsqlite.Error } {
     let rows = db.query_params(
         "SELECT category FROM todo_categories WHERE todo_id = ?1",
@@ -138,6 +149,7 @@ priv fn load_categories(mut db: bsqlite.Database, id: todo.domain.TodoId) -> Vec
     }
 }
 
+/// Decodes `row` from `rows` (columns id, title, description, status, created_at), loads its Categories from `db`, and returns the Todo; fails with bsqlite.Error.Mismatch when a cell is malformed or a Status/Category label is unknown, and propagates bsqlite query errors.
 priv fn decode_todo(
     mut db: bsqlite.Database,
     rows: bsqlite.RowSet,
@@ -164,6 +176,7 @@ priv fn decode_todo(
     }
 }
 
+/// Queries `db` for the Todo with `id` and returns Some(Todo) when found or None when absent; fails with the bsqlite error from the query or decoding malformed stored data.
 priv fn load_todo(mut db: bsqlite.Database, id: todo.domain.TodoId) -> Option<todo.domain.Todo> needs { std.sys.Fs } fails { bsqlite.Error } {
     let rows = db.query_params(
         "SELECT id, title, description, status, created_at FROM todos WHERE id = ?1",
@@ -175,6 +188,7 @@ priv fn load_todo(mut db: bsqlite.Database, id: todo.domain.TodoId) -> Option<to
     .Some(decode_todo(mut db, rows, 0)?)
 }
 
+/// Queries `db` for Todos ordered by created_at descending and then id descending, applies `filter.created_on` as a UTC [start, end) day range in SQL and `filter.title_contains` as a case-insensitive Title substring in Blood (empty matches all), and returns the matching Todos; fails with the bsqlite error from the query or decoding malformed stored data.
 priv fn list_todos(
     mut db: bsqlite.Database,
     filter: todo.domain.TodoFilter,
@@ -208,6 +222,7 @@ priv fn list_todos(
     loaded
 }
 
+/// Inserts one `todo_categories` row for each Category in `categories` for the Todo `id` on `db` and returns (); fails with the bsqlite error from binding or execution.
 priv fn insert_categories(
     mut db: bsqlite.Database,
     id: todo.domain.TodoId,
@@ -224,6 +239,7 @@ priv fn insert_categories(
     }
 }
 
+/// Inserts a new Open Todo with `title`, `description`, `categories`, and UTC Unix-second `created_at` in an immediate transaction on `db`, inserts its Category rows, and returns the stored Todo with its assigned TodoId; fails with the bsqlite error from the inserts or transaction.
 priv fn insert_todo(
     mut db: bsqlite.Database,
     title: str,
@@ -259,6 +275,7 @@ priv fn insert_todo(
     })?
 }
 
+/// Updates Title, Description, and Status for `todo.id` in an immediate transaction on `db`, replaces its Category rows when the Todo exists, and returns true when updated or false when `todo.id` is absent; never changes stored created_at and fails with the bsqlite error from the statements or transaction.
 priv fn save_todo(mut db: bsqlite.Database, todo: todo.domain.Todo) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
     db.transaction_immediate(|mut tx: bsqlite.Database| -> bool {
         let description_value = if todo.description is .Some(text) {
@@ -288,6 +305,7 @@ priv fn save_todo(mut db: bsqlite.Database, todo: todo.domain.Todo) -> bool need
     })?
 }
 
+/// Deletes the Category rows and Todo row for `id` in an immediate transaction on `db`, returning true when a Todo row was deleted or false when `id` was absent; fails with the bsqlite error from the deletes or transaction.
 priv fn delete_todo(mut db: bsqlite.Database, id: todo.domain.TodoId) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
     db.transaction_immediate(|mut tx: bsqlite.Database| -> bool {
         let _ = tx.exec_params(
