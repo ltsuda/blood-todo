@@ -1,5 +1,6 @@
 namespace todo.domain
 
+/// Calls validate_title on `raw` and returns its result as a Result<str, TodoError> instead of propagating the failure.
 priv fn title_result(raw: str) -> Result<str, todo.domain.TodoError> {
     try {
         .Ok(todo.domain.validate_title(raw)?)
@@ -8,6 +9,7 @@ priv fn title_result(raw: str) -> Result<str, todo.domain.TodoError> {
     }
 }
 
+/// Calls canonical_categories on `categories` and returns its result as a Result<Vec<Category>, TodoError> instead of propagating the failure.
 priv fn categories_result(
     categories: Vec<todo.domain.Category>,
 ) -> Result<Vec<todo.domain.Category>, todo.domain.TodoError> {

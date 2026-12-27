@@ -1,5 +1,6 @@
 namespace todo.sqlite
 
+/// Creates a version 1 SQLite schema at `path` containing one Todo with an unknown Status label and one with an unknown Category label, and returns (); fails with the bsqlite error from opening or executing the setup statements.
 priv fn create_malformed_database(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open_rw(path)?
     defer bsqlite.Database.close(move db)
