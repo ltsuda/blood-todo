@@ -1,0 +1,453 @@
+namespace todo.cli
+
+/// A parsed Category choice mapped to the fixed Todo Categories.
+@derive(Copy, Eq, Show, cli.Value)
+priv enum CategoryArg {
+    Work,
+    Personal,
+    Home,
+    Health,
+    Finance
+}
+
+/// The btd subcommands.
+@derive(cli.Command)
+priv enum Command {
+    /// Add a new todo.
+    @cli.Command(help: "Add a new todo.")
+    Create {
+        @cli.Command(positional: true, help: "Todo title.")
+        title: str
+        @cli.Command(short: "d", value_name: "TEXT", help: "Description text; blank clears it on edit.")
+        description: Option<str>
+        @cli.Command(short: "c", value_name: "CATEGORY", help: "Category; repeat to assign multiple.")
+        category: Vec<CategoryArg>
+    },
+    /// Show one todo.
+    @cli.Command(help: "Show one todo.")
+    Get {
+        @cli.Command(positional: true, allow_non_letter_hyphens: true, help: "Todo ID.")
+        id: i64
+    }
+}
+
+/// The parsed btd command line with global options.
+@derive(cli.Command)
+@cli.Command(name: "btd", about: "Manage todos stored in a local SQLite database.", version: "btd 0.1.0")
+priv struct Cli {
+    @cli.Command(value_name: "PATH", help: "Path to the SQLite database.")
+    db: Option<str>
+    @cli.Command(prescan: true, help: "Print output as JSON.")
+    json: bool
+    cmd: Command
+}
+
+/// A command failure with its locked exit classification.
+priv enum Failure {
+    /// A CLI usage refusal tied to the command whose validation failed.
+    Usage {
+        cmd: cli.CmdId
+        message: str
+    }
+    /// A domain, storage, cancellation, or runtime I/O failure.
+    Runtime {
+        kind: str
+        message: str
+        cmd: str
+    }
+}
+
+/// A JSON Todo object with the locked field order and value shapes.
+@derive(std.Json)
+priv struct TodoJson {
+    id: i64
+    title: str
+    description: Option<str>
+    status: str
+    categories: Vec<str>
+    created_at: str
+}
+
+/// A JSON runtime error object with the locked field order.
+@derive(std.Json)
+priv struct ErrorJson {
+    kind: str
+    cmd: str
+    message: str
+}
+
+/// Runs the btd command-line interface for `args` and returns the process exit code.
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+    let base_spec = cli.describe<Cli>("btd")
+    let json_requested = json_prescan(base_spec, args.view_of())
+    let error_style: cli.ErrorStyle = if json_requested { cli.ErrorStyle.Json } else { cli.ErrorStyle.Clap }
+    let spec = cli.with_error_style(base_spec, error_style)
+    let parsed: Cli = try {
+        cli.parse_spec<Cli>(spec.clone(), args.view_of())?
+    } catch {
+        usage => return cli.report(move usage)
+    }
+    let db_option = parsed.db
+    let json_mode = parsed.json
+    let command = parsed.cmd
+    let result: Result<(), Failure> = try {
+        match command {
+            .Create { title, description, category } => {
+                let cmd_id = child_command(spec, "create")
+                .Ok(execute_create(db_option, json_mode, cmd_id, "btd create", title, description, category)?)
+            }
+            .Get { id } => {
+                let cmd_id = child_command(spec, "get")
+                .Ok(execute_get(db_option, json_mode, cmd_id, "btd get", id)?)
+            }
+        }
+    } catch {
+        error => .Err(error)
+    }
+    match result {
+        .Ok(()) => 0u8,
+        .Err(failure) => report_failure(spec, json_mode, failure)
+    }
+}
+
+/// Returns whether `args` names the global JSON flag before a literal `--`.
+priv fn json_prescan(spec: cli.Spec, args: [str]) -> bool {
+    if spec.find_arg(cli.ROOT_CMD, "json") is .Some(json_arg) {
+        for hit in cli.prescan(spec, args) {
+            if hit.arg == json_arg {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Returns the subcommand id named `name` under the root command, falling back to the root when absent.
+priv fn child_command(spec: cli.Spec, name: str) -> cli.CmdId {
+    match spec.find_child(cli.ROOT_CMD, name) {
+        .Some(id) => id,
+        .None => cli.ROOT_CMD
+    }
+}
+
+/// Maps a CLI Category choice to its domain Category.
+priv fn map_category(value: CategoryArg) -> todo.domain.Category {
+    match value {
+        .Work => .Work
+        .Personal => .Personal
+        .Home => .Home
+        .Health => .Health
+        .Finance => .Finance
+    }
+}
+
+/// Maps every CLI Category choice in `values` to a domain Category, preserving order and duplicates.
+priv fn map_categories(values: Vec<CategoryArg>) -> Vec<todo.domain.Category> {
+    let categories: Vec<todo.domain.Category> = []
+    for value in values {
+        categories.push(map_category(value))
+    }
+    categories
+}
+
+/// Maps a domain TodoError to its locked CLI failure kind and message.
+priv fn map_todo_error(error: todo.domain.TodoError, cmd_path: str) -> Failure {
+    match error {
+        todo.domain.TodoError.EmptyTitle => Failure.Runtime {
+            kind: "empty_title"
+            message: "title must not be empty"
+            cmd: cmd_path.clone()
+        }
+        todo.domain.TodoError.DuplicateCategory => Failure.Runtime {
+            kind: "duplicate_category"
+            message: "category must not be repeated"
+            cmd: cmd_path.clone()
+        }
+        todo.domain.TodoError.InvalidDate => Failure.Runtime {
+            kind: "invalid_date"
+            message: "invalid date"
+            cmd: cmd_path.clone()
+        }
+        todo.domain.TodoError.NotFound => Failure.Runtime {
+            kind: "not_found"
+            message: "todo not found"
+            cmd: cmd_path.clone()
+        }
+        todo.domain.TodoError.Storage { message } => Failure.Runtime {
+            kind: "storage"
+            message: message.clone()
+            cmd: cmd_path.clone()
+        }
+    }
+}
+
+/// Resolves the database path from `--db`, `BTD_DB`, absolute `XDG_DATA_HOME`, or the home fallback, keeping paths verbatim; fails with the locked usage error for an empty `--db` path or an I/O error when no home directory is available.
+priv fn resolve_database(db: Option<str>, cmd: cli.CmdId, cmd_path: str) -> str needs { std.sys.Env } fails { Failure } {
+    if db is .Some(path) {
+        if path.is_empty() {
+            fail Failure.Usage {
+                cmd
+                message: "--db path must not be empty"
+            }
+        }
+        return path.clone()
+    }
+    if std.sys.Env.var_non_empty("BTD_DB") is .Some(value) {
+        return value.clone()
+    }
+    if std.sys.Env.var_non_empty("XDG_DATA_HOME") is .Some(value) {
+        if std.path.is_abs(value) {
+            return std.path.join(value, "btd/todos.db")
+        }
+    }
+    if std.sys.home_dir() is .Some(home) {
+        return std.path.join(home, ".local/share/btd/todos.db")
+    }
+    fail Failure.Runtime {
+        kind: "io_error"
+        message: "unable to resolve home directory"
+        cmd: cmd_path.clone()
+    }
+}
+
+/// Creates the parent directory of `path` when one is present; fails with a runtime I/O failure carrying the filesystem diagnostic.
+priv fn prepare_database(path: str, cmd_path: str) -> () needs { std.sys.Fs } fails { Failure } {
+    let parent: str = std.path.parent(path) ?? ""
+    if parent.len() > 0 {
+        try {
+            std.sys.Fs.make_dir_all(parent)?
+        } catch {
+            error => fail Failure.Runtime {
+                kind: "io_error"
+                message: std.text.show(error)
+                cmd: cmd_path.clone()
+            }
+        }
+    }
+}
+
+/// Opens the SQLite database at `path` once through the existing adapter, mapping storage failures to a runtime storage failure.
+priv fn open_database(path: str, cmd_path: str) -> bsqlite.Database needs { std.sys.Fs } fails { Failure } {
+    try {
+        todo.sqlite.open_file(path)?
+    } catch {
+        todo.domain.TodoError.Storage { message } => fail Failure.Runtime {
+            kind: "storage"
+            message
+            cmd: cmd_path.clone()
+        },
+        other => fail map_todo_error(other, cmd_path)
+    }
+}
+
+/// Executes `btd create` from parsed values, persists one Todo, and writes its human table or JSON object.
+priv fn execute_create(
+    db: Option<str>,
+    json_mode: bool,
+    cmd: cli.CmdId,
+    cmd_path: str,
+    title: str,
+    description: Option<str>,
+    category: Vec<CategoryArg>
+) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Failure } {
+    let path = resolve_database(db, cmd, cmd_path)?
+    prepare_database(path, cmd_path)?
+    let db_handle = open_database(path, cmd_path)?
+    let input = todo.domain.NewTodo {
+        title: title.clone()
+        description: description.clone()
+        categories: map_categories(category)
+    }
+    let result: Result<todo.domain.Todo, Failure> = provide { todo.sqlite.TodoStore.Sqlite(move db_handle) } {
+        try {
+            .Ok(todo.service.add(input)?)
+        } catch {
+            error => .Err(map_todo_error(error, cmd_path))
+        }
+    }
+    let created = match result {
+        .Ok(value) => value,
+        .Err(failure) => fail failure
+    }
+    let output = render_todo_output(created, json_mode)
+    write_output(output, cmd_path)?
+}
+
+/// Executes `btd get` for the parsed TodoId, loads one Todo, and writes its human table or JSON object.
+priv fn execute_get(
+    db: Option<str>,
+    json_mode: bool,
+    cmd: cli.CmdId,
+    cmd_path: str,
+    id: i64
+) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let path = resolve_database(db, cmd, cmd_path)?
+    prepare_database(path, cmd_path)?
+    let db_handle = open_database(path, cmd_path)?
+    let todo_id = todo.domain.TodoId.from_i64(id)
+    let result: Result<todo.domain.Todo, Failure> = provide { todo.sqlite.TodoStore.Sqlite(move db_handle) } {
+        try {
+            .Ok(todo.service.get(todo_id)?)
+        } catch {
+            error => .Err(map_todo_error(error, cmd_path))
+        }
+    }
+    let found = match result {
+        .Ok(value) => value,
+        .Err(failure) => fail failure
+    }
+    let output = render_todo_output(found, json_mode)
+    write_output(output, cmd_path)?
+}
+
+/// Writes `text` to standard output, mapping a broken or failing stream to a runtime I/O failure for `cmd_path`.
+priv fn write_output(text: str, cmd_path: str) -> () needs { std.sys.Stdio } fails { Failure } {
+    try {
+        std.sys.Stdio.write_out(std.bytes.of_str(text))?
+    } catch {
+        error => fail Failure.Runtime {
+            kind: "io_error"
+            message: std.text.show(error)
+            cmd: cmd_path.clone()
+        }
+    }
+}
+
+/// Reports a usage or runtime failure on standard error with its locked exit code 2 or 1.
+priv fn report_failure(spec: cli.Spec, json_mode: bool, failure: Failure) -> u8 needs { std.sys.Stdio } {
+    match failure {
+        .Usage { cmd, message } => {
+            let error_style: cli.ErrorStyle = if json_mode { cli.ErrorStyle.Json } else { cli.ErrorStyle.Clap }
+            let rendered = cli.render_error(spec, cli.ParseError.Custom { cmd, message: message.clone() }, error_style)
+            std.sys.Stdio.eprintln(rendered.trim_end())
+            2u8
+        }
+        .Runtime { kind, message, cmd } => {
+            if json_mode {
+                let error = ErrorJson {
+                    kind: kind.clone()
+                    cmd: cmd.clone()
+                    message: message.clone()
+                }
+                std.sys.Stdio.eprintln(std.json.encode(error))
+            } else {
+                std.sys.Stdio.eprintln("error: $message")
+            }
+            1u8
+        }
+    }
+}
+
+/// Renders a Todo as a compact JSON object or a human table with its header and one row.
+priv fn render_todo_output(todo: todo.domain.Todo, json_mode: bool) -> str {
+    if json_mode {
+        let encoded = std.json.encode(todo_to_json(todo))
+        "$encoded\n"
+    } else {
+        let todos: Vec<todo.domain.Todo> = [todo.clone()]
+        render_table(todos)
+    }
+}
+
+/// Converts a Todo to its JSON projection with locked field order and UTC RFC 3339 creation time.
+priv fn todo_to_json(todo: todo.domain.Todo) -> TodoJson {
+    let categories: Vec<str> = []
+    for category in todo.categories {
+        categories.push(category.label().clone())
+    }
+    TodoJson {
+        id: todo.id.to_i64()
+        title: todo.title.clone()
+        description: todo.description.clone()
+        status: todo.status.label().clone()
+        categories
+        created_at: format_created_rfc3339(todo.created_at)
+    }
+}
+
+/// Formats UTC Unix-second `created_at` as `YYYY-MM-DDTHH:MM:SSZ`.
+priv fn format_created_rfc3339(created_at: i64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: created_at * 1_000_000_000 })
+}
+
+/// Formats UTC Unix-second `created_at` for the human table as `YYYY-MM-DD HH:MM:SSZ`.
+priv fn format_created_human(created_at: i64) -> str {
+    let rfc = format_created_rfc3339(created_at)
+    rfc.replace("T", " ")
+}
+
+/// Escapes carriage return, line feed, and tab in `value` as literal two-character sequences for single-line human cells.
+priv fn escape_human(value: str) -> str {
+    value.replace("\r", r"\r").replace("\n", r"\n").replace("\t", r"\t")
+}
+
+/// Renders the human Categories cell from `categories` in stored canonical order, or `-` when empty.
+priv fn render_categories(categories: Vec<todo.domain.Category>) -> str {
+    if categories.is_empty() {
+        return "-"
+    }
+    let labels: Vec<str> = []
+    for category in categories {
+        labels.push(category.label().clone())
+    }
+    std.text.join(labels, ", ")
+}
+
+/// Renders one Todo as the six human table cells ID, Status, Title, Categories, Description, Created.
+priv fn todo_cells(todo: todo.domain.Todo) -> Vec<str> {
+    let status = todo.status.label().clone()
+    let title = escape_human(todo.title)
+    let categories = render_categories(todo.categories)
+    let description = if todo.description is .Some(text) {
+        escape_human(text)
+    } else {
+        "-"
+    }
+    let cells: Vec<str> = [
+        std.text.show(todo.id.to_i64()),
+        status,
+        title,
+        categories,
+        description,
+        format_created_human(todo.created_at),
+    ]
+    cells
+}
+
+/// Renders `todos` as the plain-text table with columns ID, Status, Title, Categories, Description, Created, left-aligned with two-space separators and no trailing spaces.
+priv fn render_table(todos: Vec<todo.domain.Todo>) -> str {
+    let rows: Vec<Vec<str>> = []
+    let header: Vec<str> = ["ID", "Status", "Title", "Categories", "Description", "Created"]
+    rows.push(header)
+    for todo in todos {
+        rows.push(todo_cells(todo))
+    }
+    let widths: Vec<u64> = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    for row in rows {
+        for column in 0..row.len() {
+            let width = std.text.str_width(row[column])
+            if width > widths[column] {
+                widths[column] = width
+            }
+        }
+    }
+    let out: str = std.text.with_capacity(256u64)
+    for row in rows {
+        for column in 0..row.len() {
+            let cell = row[column]
+            out.push(cell)
+            if column + 1 < row.len() {
+                let have = std.text.str_width(cell)
+                let want = widths[column]
+                if want > have {
+                    for _ in 0..(want - have) {
+                        out.push(" ")
+                    }
+                }
+                out.push("  ")
+            }
+        }
+        out.push("\n")
+    }
+    out
+}

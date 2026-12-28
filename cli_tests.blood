@@ -1,0 +1,385 @@
+namespace todo.cli
+
+/// The observable result of one in-process btd invocation.
+priv struct Outcome {
+    code: u8
+    stdout: str
+    stderr: str
+}
+
+/// Invokes btd in-process with `args` and returns its exit code and captured standard streams.
+priv fn invoke(args: Vec<str>) -> Outcome needs {
+    std.sys.Stdio,
+    std.sys.Stdio.CaptureControl,
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Clock,
+} {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let code = todo.cli.run(args)
+    Outcome {
+        code
+        stdout: std.sys.Stdio.Capture.stdout_text() ?? ""
+        stderr: std.sys.Stdio.Capture.stderr_text() ?? ""
+    }
+}
+
+/// The full root help page shared by `btd -h` and `btd --help`.
+priv fn root_help_text() -> str {
+    "Manage todos stored in a local SQLite database.\n\nUsage: btd [OPTIONS] <COMMAND>\n\nCommands:\n  create  Add a new todo.\n  get     Show one todo.\n\nOptions:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n  -h, --help       Print help\n  -V, --version    Print version\n"
+}
+
+/// The full create help page.
+priv fn create_help_text() -> str {
+    "Add a new todo.\n\nUsage: btd create [OPTIONS] <TITLE>\n\nArguments:\n  <TITLE>  Todo title.\n\nOptions:\n  -d, --description <TEXT>   Description text; blank clears it on edit.\n  -c, --category <CATEGORY>  Category; repeat to assign multiple. [possible values: work, personal,\n                             home, health, finance]\n  -h, --help                 Print help\n\nGlobal Options:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n"
+}
+
+/// The full get help page.
+priv fn get_help_text() -> str {
+    "Show one todo.\n\nUsage: btd get <ID>\n\nArguments:\n  <ID>  Todo ID.\n\nOptions:\n  -h, --help  Print help\n\nGlobal Options:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n"
+}
+
+test "root help prints locked copy and has no database side effects" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-help")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = std.test.TempDir.path(tmp)
+        std.sys.Env.Test.set("HOME", home)
+        let long = invoke(["--help"])
+        assert long.code == 0 && long.stderr == ""
+        assert long.stdout == root_help_text()
+        let short = invoke(["-h"])
+        assert short.code == 0 && short.stderr == ""
+        assert short.stdout == root_help_text()
+        let with_json = invoke(["--json", "--help"])
+        assert with_json.code == 0 && with_json.stderr == ""
+        assert with_json.stdout == root_help_text()
+        let local = std.test.TempDir.join(tmp, ".local")?
+        assert !(std.sys.Fs.exists(local)?)
+    }
+}
+
+test "subcommand help prints locked create and get copy" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-subhelp")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let create_long = invoke(["create", "--help"])
+        assert create_long.code == 0 && create_long.stderr == ""
+        assert create_long.stdout == create_help_text()
+        let create_short = invoke(["create", "-h"])
+        assert create_short.code == 0 && create_short.stderr == ""
+        assert create_short.stdout == create_help_text()
+        let create_json = invoke(["create", "--help", "--json"])
+        assert create_json.code == 0 && create_json.stderr == ""
+        assert create_json.stdout == create_help_text()
+        let get_long = invoke(["get", "--help"])
+        assert get_long.code == 0 && get_long.stderr == ""
+        assert get_long.stdout == get_help_text()
+        let get_short = invoke(["get", "-h"])
+        assert get_short.code == 0 && get_short.stderr == ""
+        assert get_short.stdout == get_help_text()
+        let get_json = invoke(["--json", "get", "-h"])
+        assert get_json.code == 0 && get_json.stderr == ""
+        assert get_json.stdout == get_help_text()
+        let local = std.test.TempDir.join(tmp, ".local")?
+        assert !(std.sys.Fs.exists(local)?)
+    }
+}
+
+test "version prints btd and the package version and ignores json" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-version")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let long = invoke(["--version"])
+        assert long.code == 0 && long.stderr == ""
+        assert long.stdout == "btd 0.1.0\n"
+        let short = invoke(["-V"])
+        assert short.code == 0 && short.stderr == ""
+        assert short.stdout == "btd 0.1.0\n"
+        let with_json = invoke(["--json", "--version"])
+        assert with_json.code == 0 && with_json.stderr == ""
+        assert with_json.stdout == "btd 0.1.0\n"
+        let local = std.test.TempDir.join(tmp, ".local")?
+        assert !(std.sys.Fs.exists(local)?)
+    }
+}
+
+test "create and get print human tables and JSON and persist across invocations" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-create-get")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "nested/data/todos.db")?
+        std.sys.Clock.Test.advance(std.time.seconds(1_704_067_200))
+        let created = invoke(["create", "-d", "  Get 2%  ", "  Buy milk  ", "-c", "health", "--db", db.clone(), "-c", "home"])
+        assert created.code == 0 && created.stderr == ""
+        let want_table = "ID  Status  Title     Categories    Description  Created\n1   open    Buy milk  home, health  Get 2%       2024-01-01 00:00:00Z\n"
+        assert created.stdout == want_table
+        assert std.sys.Fs.exists(db)?
+        let fetched = invoke(["--db", db.clone(), "get", "1"])
+        assert fetched.code == 0 && fetched.stderr == ""
+        assert fetched.stdout == want_table
+        let fetched_json = invoke(["--json", "--db", db.clone(), "get", "1"])
+        assert fetched_json.code == 0 && fetched_json.stderr == ""
+        assert fetched_json.stdout == "{\"id\":1,\"title\":\"Buy milk\",\"description\":\"Get 2%\",\"status\":\"open\",\"categories\":[\"home\",\"health\"],\"created_at\":\"2024-01-01T00:00:00Z\"}\n"
+        let second = invoke(["create", "Pay rent", "-d", "   ", "--json", "--db", db.clone()])
+        assert second.code == 0 && second.stderr == ""
+        assert second.stdout == "{\"id\":2,\"title\":\"Pay rent\",\"description\":null,\"status\":\"open\",\"categories\":[],\"created_at\":\"2024-01-01T00:00:00Z\"}\n"
+        let second_human = invoke(["get", "2", "--db", db])
+        assert second_human.code == 0 && second_human.stderr == ""
+        assert second_human.stdout == "ID  Status  Title     Categories  Description  Created\n2   open    Pay rent  -           -            2024-01-01 00:00:00Z\n"
+    }
+}
+
+test "create trims blank input through core and surfaces domain errors in human and JSON modes" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-domain-errors")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        let blank = invoke(["create", "   ", "--db", db.clone()])
+        assert blank.code == 1 && blank.stdout == ""
+        assert blank.stderr == "error: title must not be empty\n"
+        let blank_json = invoke(["create", "   ", "--json", "--db", db.clone()])
+        assert blank_json.code == 1 && blank_json.stdout == ""
+        assert blank_json.stderr == "{\"kind\":\"empty_title\",\"cmd\":\"btd create\",\"message\":\"title must not be empty\"}\n"
+        let duplicate = invoke(["create", "dup", "-c", "work", "-c", "work", "--db", db.clone()])
+        assert duplicate.code == 1 && duplicate.stdout == ""
+        assert duplicate.stderr == "error: category must not be repeated\n"
+        let duplicate_json = invoke(["create", "dup", "-c", "work", "-c", "work", "--json", "--db", db.clone()])
+        assert duplicate_json.code == 1 && duplicate_json.stdout == ""
+        assert duplicate_json.stderr == "{\"kind\":\"duplicate_category\",\"cmd\":\"btd create\",\"message\":\"category must not be repeated\"}\n"
+        let missing = invoke(["get", "99", "--db", db.clone()])
+        assert missing.code == 1 && missing.stdout == ""
+        assert missing.stderr == "error: todo not found\n"
+        let missing_json = invoke(["get", "99", "--json", "--db", db.clone()])
+        assert missing_json.code == 1 && missing_json.stdout == ""
+        assert missing_json.stderr == "{\"kind\":\"not_found\",\"cmd\":\"btd get\",\"message\":\"todo not found\"}\n"
+        let negative = invoke(["get", "-1", "--db", db.clone()])
+        assert negative.code == 1 && negative.stdout == ""
+        assert negative.stderr == "error: todo not found\n"
+        let zero = invoke(["get", "0", "--db", db])
+        assert zero.code == 1 && zero.stdout == ""
+        assert zero.stderr == "error: todo not found\n"
+    }
+}
+
+test "usage errors use clap blocks or JSON including json prescan across failures" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-usage-errors")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let unknown = invoke(["--bogus"])
+        assert unknown.code == 2 && unknown.stdout == ""
+        assert unknown.stderr.starts_with("error: unexpected argument '--bogus' found")
+        let unknown_json = invoke(["--json", "--bogus"])
+        assert unknown_json.code == 2 && unknown_json.stdout == ""
+        assert unknown_json.stderr == "{\"kind\":\"unknown_flag\",\"cmd\":\"btd\",\"flag\":\"--bogus\"}\n"
+        let late_json = invoke(["--bogus", "--json"])
+        assert late_json.code == 2 && late_json.stdout == ""
+        assert late_json.stderr == "{\"kind\":\"unknown_flag\",\"cmd\":\"btd\",\"flag\":\"--bogus\"}\n"
+        let sub_json = invoke(["create", "--json", "--bogus"])
+        assert sub_json.code == 2 && sub_json.stdout == ""
+        assert sub_json.stderr == "{\"kind\":\"unknown_flag\",\"cmd\":\"btd create\",\"flag\":\"--bogus\"}\n"
+        let unknown_cmd = invoke(["frobnicate"])
+        assert unknown_cmd.code == 2 && unknown_cmd.stdout == ""
+        assert unknown_cmd.stderr.starts_with("error: unrecognized subcommand 'frobnicate'")
+        let missing_arg = invoke(["--json", "create"])
+        assert missing_arg.code == 2 && missing_arg.stdout == ""
+        assert missing_arg.stderr == "{\"kind\":\"missing_required\",\"cmd\":\"btd create\",\"args\":[\"<TITLE>\"]}\n"
+        let missing_value = invoke(["create", "x", "--description"])
+        assert missing_value.code == 2 && missing_value.stdout == ""
+        assert missing_value.stderr.starts_with("error: a value is required for '--description <TEXT>'")
+        let duplicate = invoke(["create", "x", "-d", "a", "--description", "b"])
+        assert duplicate.code == 2 && duplicate.stdout == ""
+        assert duplicate.stderr.starts_with("error: the argument '--description <TEXT>' cannot be used multiple times")
+        let bad_category = invoke(["create", "x", "-c", "Work"])
+        assert bad_category.code == 2 && bad_category.stdout == ""
+        assert bad_category.stderr.starts_with("error: invalid value 'Work' for '--category <CATEGORY>'")
+        let bad_category_json = invoke(["--json", "create", "x", "-c", "Work"])
+        assert bad_category_json.code == 2 && bad_category_json.stdout == ""
+        assert bad_category_json.stderr.contains("\"kind\":\"invalid_value\"")
+        assert bad_category_json.stderr.contains("\"cmd\":\"btd create\"")
+        let bad_id = invoke(["--json", "get", "not-an-id"])
+        assert bad_id.code == 2 && bad_id.stdout == ""
+        assert bad_id.stderr.contains("\"kind\":\"invalid_value\"")
+        assert bad_id.stderr.contains("\"cmd\":\"btd get\"")
+        let overflow_id = invoke(["get", "9223372036854775808"])
+        assert overflow_id.code == 2 && overflow_id.stdout == ""
+        assert overflow_id.stderr.starts_with("error: invalid value '9223372036854775808' for '<ID>'")
+        let empty_db = invoke(["create", "x", "--db", ""])
+        assert empty_db.code == 2 && empty_db.stdout == ""
+        assert empty_db.stderr == "error: --db path must not be empty\n\nUsage: btd create [OPTIONS] <TITLE>\n\nFor more information, try '--help'.\n"
+        let empty_db_json = invoke(["--json", "create", "x", "--db", ""])
+        assert empty_db_json.code == 2 && empty_db_json.stdout == ""
+        assert empty_db_json.stderr == "{\"kind\":\"custom\",\"cmd\":\"btd create\",\"message\":\"--db path must not be empty\"}\n"
+        let never_db = std.test.TempDir.join(tmp, "never/todos.db")?
+        let refused = invoke(["create", "x", "--db", never_db.clone(), "-c", "Bad"])
+        assert refused.code == 2 && refused.stdout == ""
+        let never_parent = std.test.TempDir.join(tmp, "never")?
+        assert !(std.sys.Fs.exists(never_parent)?)
+        assert !(std.sys.Fs.exists(never_db)?)
+    }
+}
+
+test "database resolution prefers --db then BTD_DB then absolute XDG then home" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-db-resolution")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = std.test.TempDir.path(tmp)
+        std.sys.Env.Test.set("HOME", home)
+        let env_db = std.test.TempDir.join(tmp, " env data /todos.db")?
+        let flag_db = std.test.TempDir.join(tmp, "flag/todos.db")?
+        let xdg = std.test.TempDir.join(tmp, "xdg")?
+        let xdg_db = std.path.join(xdg, "btd/todos.db")
+        let home_db = std.path.join(home, ".local/share/btd/todos.db")
+        std.sys.Env.Test.set("BTD_DB", env_db)
+        std.sys.Env.Test.set("XDG_DATA_HOME", xdg)
+        let from_env = invoke(["create", "env todo"])
+        assert from_env.code == 0 && from_env.stderr == ""
+        assert std.sys.Fs.exists(env_db)?
+        assert !(std.sys.Fs.exists(flag_db)?)
+        assert !(std.sys.Fs.exists(xdg_db)?)
+        let from_flag = invoke(["--db", flag_db.clone(), "create", "flag todo"])
+        assert from_flag.code == 0 && from_flag.stderr == ""
+        assert std.sys.Fs.exists(flag_db)?
+        let flag_get = invoke(["get", "1", "--db", flag_db])
+        assert flag_get.code == 0 && flag_get.stdout.contains("flag todo")
+        let env_get = invoke(["get", "1", "--db", env_db])
+        assert env_get.code == 0 && env_get.stdout.contains("env todo")
+        std.sys.Env.Test.unset("BTD_DB")
+        let from_xdg = invoke(["create", "xdg todo"])
+        assert from_xdg.code == 0 && from_xdg.stderr == ""
+        assert std.sys.Fs.exists(xdg_db)?
+        std.sys.Env.Test.set("BTD_DB", "")
+        let from_empty_env = invoke(["create", "xdg two"])
+        assert from_empty_env.code == 0 && from_empty_env.stderr == ""
+        let xdg_get = invoke(["get", "2", "--db", std.path.join(xdg, "btd/todos.db")])
+        assert xdg_get.code == 0 && xdg_get.stdout.contains("xdg two")
+        std.sys.Env.Test.unset("BTD_DB")
+        std.sys.Env.Test.set("XDG_DATA_HOME", "relative/xdg")
+        let from_relative_xdg = invoke(["create", "home todo"])
+        assert from_relative_xdg.code == 0 && from_relative_xdg.stderr == ""
+        assert std.sys.Fs.exists(home_db)?
+        std.sys.Env.Test.set("XDG_DATA_HOME", "")
+        let from_empty_xdg = invoke(["create", "home two"])
+        assert from_empty_xdg.code == 0 && from_empty_xdg.stderr == ""
+        let home_get = invoke(["get", "2", "--db", home_db])
+        assert home_get.code == 0 && home_get.stdout.contains("home two")
+    }
+}
+
+test "database paths are used verbatim without trimming" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-db-verbatim")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let spaced_dir = std.test.TempDir.join(tmp, "  padded  ")?
+        let spaced_db = std.path.join(spaced_dir, "todos.db")
+        let result = invoke(["create", "verbatim", "--db", spaced_db.clone()])
+        assert result.code == 0 && result.stderr == ""
+        assert std.sys.Fs.exists(spaced_db)?
+        let trimmed = std.test.TempDir.join(tmp, "padded")?
+        assert !(std.sys.Fs.exists(trimmed)?)
+    }
+}
+
+test "unresolved home directory is an io_error in human and JSON modes" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        std.sys.Env.Test.unset("HOME")
+        std.sys.Env.Test.unset("BTD_DB")
+        std.sys.Env.Test.unset("XDG_DATA_HOME")
+        let human = invoke(["create", "x"])
+        assert human.code == 1 && human.stdout == ""
+        assert human.stderr == "error: unable to resolve home directory\n"
+        let json = invoke(["get", "1", "--json"])
+        assert json.code == 1 && json.stdout == ""
+        assert json.stderr == "{\"kind\":\"io_error\",\"cmd\":\"btd get\",\"message\":\"unable to resolve home directory\"}\n"
+    }
+}
+
+test "parent creation failure and storage failures map to locked runtime errors" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-runtime-errors")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let blocker = std.test.TempDir.join(tmp, "blocker")?
+        std.sys.write_text(blocker, "x")?
+        let blocked_db = std.path.join(blocker, "todos.db")
+        let io_human = invoke(["create", "x", "--db", blocked_db.clone()])
+        assert io_human.code == 1 && io_human.stdout == ""
+        assert io_human.stderr.starts_with("error: ")
+        assert io_human.stderr.contains("blocker")
+        let io_json = invoke(["create", "x", "--json", "--db", blocked_db])
+        assert io_json.code == 1 && io_json.stdout == ""
+        assert io_json.stderr.contains("\"kind\":\"io_error\"")
+        assert io_json.stderr.contains("\"cmd\":\"btd create\"")
+        let schema_db = std.test.TempDir.join(tmp, "schema/todos.db")?
+        std.sys.Fs.make_dir_all(std.path.parent(schema_db) ?? "")?
+        let raw = bsqlite.Database.open_rw(schema_db)?
+        let exec_result: Result<(), bsqlite.Error> = try {
+            let _ = raw.exec("PRAGMA user_version = 2")?
+            .Ok(())
+        } catch {
+            error => .Err(error)
+        }
+        bsqlite.Database.close(move raw)
+        match exec_result {
+            .Ok(()) => ()
+            .Err(error) => fail error
+        }
+        let schema_human = invoke(["get", "1", "--db", schema_db.clone()])
+        assert schema_human.code == 1 && schema_human.stdout == ""
+        assert schema_human.stderr == "error: unsupported schema version 2\n"
+        let schema_json = invoke(["get", "1", "--json", "--db", schema_db])
+        assert schema_json.code == 1 && schema_json.stdout == ""
+        assert schema_json.stderr == "{\"kind\":\"storage\",\"cmd\":\"btd get\",\"message\":\"unsupported schema version 2\"}\n"
+        let as_dir = std.test.TempDir.join(tmp, "as_dir")?
+        std.sys.Fs.create_dir(as_dir)?
+        let open_fail = invoke(["create", "x", "--json", "--db", as_dir])
+        assert open_fail.code == 1 && open_fail.stdout == ""
+        assert open_fail.stderr.contains("\"kind\":\"storage\"")
+        assert open_fail.stderr.contains("\"cmd\":\"btd create\"")
+    }
+}
+
+test "human cells escape control characters and align Unicode display width" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-rendering")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        std.sys.Clock.Test.advance(std.time.seconds(1_704_067_200))
+        let control_title = "line1\nline2\tx\ry\\z"
+        let created = invoke(["create", control_title, "--db", db.clone()])
+        assert created.code == 0 && created.stderr == ""
+        assert created.stdout.contains(r"line1\nline2\tx\ry\z")
+        assert !created.stdout.contains("line1\nline2")
+        let json = invoke(["get", "1", "--json", "--db", db.clone()])
+        assert json.code == 0 && json.stderr == ""
+        assert json.stdout.contains("\"title\":\"line1\\nline2\\tx\\ry\\\\z\"")
+        let unicode = invoke(["create", "日本", "--db", db])
+        assert unicode.code == 0 && unicode.stderr == ""
+        assert unicode.stdout == "ID  Status  Title  Categories  Description  Created\n2   open    日本   -           -            2024-01-01 00:00:00Z\n"
+    }
+}
+
+test "repeated invocations reuse the database cleanly" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-reopen")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "reuse/todos.db")?
+        let first = invoke(["create", "first", "--db", db.clone()])
+        assert first.code == 0 && first.stderr == ""
+        let second = invoke(["create", "second", "--db", db.clone()])
+        assert second.code == 0 && second.stderr == ""
+        let first_get = invoke(["get", "1", "--db", db.clone()])
+        assert first_get.code == 0 && first_get.stdout.contains("first")
+        let second_get = invoke(["get", "2", "--db", db])
+        assert second_get.code == 0 && second_get.stdout.contains("second")
+    }
+}
