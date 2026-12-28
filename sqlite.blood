@@ -67,8 +67,8 @@ priv fn apply_v1(mut db: bsqlite.Database) -> () needs { std.sys.Fs } fails { bs
     })?
 }
 
-/// Opens the SQLite database file at `path` for reading and writing, enables foreign keys, applies the version 1 schema when the schema version is 0, leaves version 1 unchanged, and returns the open linear Database that the caller must close; fails with TodoError.Storage when opening, migrating, or reading the schema version fails, or when the schema version is unsupported.
-pub fn open_file(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { todo.domain.TodoError } {
+/// Opens the SQLite database file at `path` for reading and writing, enables foreign keys, applies the version 1 schema when `initialize` is true and the schema version is 0, leaves version 1 unchanged, and returns the open linear Database that the caller must close; fails with TodoError.Storage when opening, migrating, or reading the schema version fails, or when the schema version is unsupported or uninitialized.
+priv fn open_database_at(path: str, initialize: bool) -> bsqlite.Database needs { std.sys.Fs } fails { todo.domain.TodoError } {
     let db = try {
         bsqlite.Database.open_rw(path)?
     } catch {
@@ -82,15 +82,37 @@ pub fn open_file(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { tod
         error => fail storage_error(error)
     }
     if version == 0 {
-        try {
-            apply_v1(mut db)?
-        } catch {
-            error => fail storage_error(error)
+        if initialize {
+            try {
+                apply_v1(mut db)?
+            } catch {
+                error => fail storage_error(error)
+            }
+        } else {
+            fail todo.domain.TodoError.Storage { message: "database not initialized; run btd init" }
         }
     } else if version < 0 || version > schema_version {
         fail todo.domain.TodoError.Storage { message: "unsupported schema version ${version}" }
     }
     db
+}
+
+/// Opens the SQLite database file at `path` for reading and writing, enables foreign keys, applies the version 1 schema when the schema version is 0, leaves version 1 unchanged, and returns the open linear Database that the caller must close; fails with TodoError.Storage when opening, migrating, or reading the schema version fails, or when the schema version is unsupported.
+pub fn open_file(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { todo.domain.TodoError } {
+    open_database_at(path, true)?
+}
+
+/// Opens an existing initialized SQLite database at `path` for reading and writing without creating the file, directories, or the version 1 schema, and returns the open linear Database that the caller must close; fails with TodoError.Storage when the file is absent or uninitialized, when opening or reading the schema version fails, or when the schema version is unsupported.
+pub fn open_initialized_file(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { todo.domain.TodoError } {
+    let exists = try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        error => fail todo.domain.TodoError.Storage { message: std.text.show(error) }
+    }
+    if !exists {
+        fail todo.domain.TodoError.Storage { message: "database not initialized; run btd init" }
+    }
+    open_database_at(path, false)?
 }
 
 /// Returns the non-null integer at `column` of `row` in `rows`; fails with bsqlite.Error.Mismatch when the cell is absent, NULL, or not an integer.
