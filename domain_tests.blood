@@ -134,15 +134,15 @@ priv fn sort_todo(id: i64, title: str, created_at: i64) -> todo.domain.Todo {
     }
 }
 
-/// Whether `a` should come before or with `b` under the documented `sort` order.
+/// Whether `a` must come strictly before `b` under the documented `sort` order.
 priv fn comes_before(a: todo.domain.Todo, b: todo.domain.Todo, sort: todo.domain.TodoSort) -> bool {
     match sort {
-        .Latest => a.created_at > b.created_at || (a.created_at == b.created_at && a.id.to_i64() >= b.id.to_i64()),
-        .Oldest => a.created_at < b.created_at || (a.created_at == b.created_at && a.id.to_i64() <= b.id.to_i64()),
+        .Latest => a.created_at > b.created_at || (a.created_at == b.created_at && a.id.to_i64() > b.id.to_i64()),
+        .Oldest => a.created_at < b.created_at || (a.created_at == b.created_at && a.id.to_i64() < b.id.to_i64()),
         .Title => {
             let lowered = std.text.cmp(std.text.lower(a.title), std.text.lower(b.title))
             if lowered == .Equal {
-                a.created_at > b.created_at || (a.created_at == b.created_at && a.id.to_i64() >= b.id.to_i64())
+                a.created_at > b.created_at || (a.created_at == b.created_at && a.id.to_i64() > b.id.to_i64())
             } else {
                 lowered == .Less
             }
@@ -150,7 +150,7 @@ priv fn comes_before(a: todo.domain.Todo, b: todo.domain.Todo, sort: todo.domain
     }
 }
 
-/// Whether `ids` holds each TodoId in `todos` exactly once in the same length as `todos`.
+/// Whether `sorted` holds each TodoId in `todos` exactly once with the same length as `todos`.
 priv fn is_permutation(todos: Vec<todo.domain.Todo>, sorted: Vec<todo.domain.Todo>) -> bool {
     if todos.len() != sorted.len() {
         return false

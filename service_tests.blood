@@ -547,7 +547,7 @@ test "list sorts Titles case-insensitively with Unicode and latest-first tie-bre
     }
 }
 
-test "list combines sorts with Title substring and UTC creation-day filters" {
+test "list combines every sort with Title substring and UTC creation-day filters" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         let tmp = std.test.TempDir.with_prefix("blood-todo-list-sort-filters")?
         defer std.test.TempDir.close_quiet(move tmp)
@@ -562,30 +562,109 @@ test "list combines sorts with Title substring and UTC creation-day filters" {
             let late_other = todo.service.add(todo.domain.NewTodo { title: "Other late" })?
             std.sys.Clock.Test.advance(std.time.seconds(1))
             let late_apple = todo.service.add(todo.domain.NewTodo { title: "apple late" })?
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            let late_zebra = todo.service.add(todo.domain.NewTodo { title: "Zebra late" })?
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            let late_berry = todo.service.add(todo.domain.NewTodo { title: "berry late" })?
             let jan2 = std.time.Date {
                 year: 2024,
                 month: std.time.Month(1),
                 day: std.time.Day(2),
             }
+            let latest_reports = todo.service.list(todo.domain.TodoFilter {
+                title_contains: .Some("report"),
+                sort: .Latest,
+            })?
+            let want_latest_reports: Vec<todo.domain.Todo> = [early_report.clone(), old_report.clone()]
+            assert latest_reports == want_latest_reports
             let oldest_reports = todo.service.list(todo.domain.TodoFilter {
                 title_contains: .Some("report"),
                 sort: .Oldest,
             })?
             let want_oldest_reports: Vec<todo.domain.Todo> = [old_report, early_report.clone()]
             assert oldest_reports == want_oldest_reports
+            let title_reports = todo.service.list(todo.domain.TodoFilter {
+                title_contains: .Some("report"),
+                sort: .Title,
+            })?
+            assert title_reports == want_latest_reports
+            let latest_day = todo.service.list(todo.domain.TodoFilter {
+                created_on: .Some(jan2),
+                sort: .Latest,
+            })?
+            let want_latest_day: Vec<todo.domain.Todo> = [
+                late_berry.clone(),
+                late_zebra.clone(),
+                late_apple.clone(),
+                late_other.clone(),
+                early_report.clone(),
+            ]
+            assert latest_day == want_latest_day
+            let oldest_day = todo.service.list(todo.domain.TodoFilter {
+                created_on: .Some(jan2),
+                sort: .Oldest,
+            })?
+            let want_oldest_day: Vec<todo.domain.Todo> = [
+                early_report.clone(),
+                late_other.clone(),
+                late_apple.clone(),
+                late_zebra.clone(),
+                late_berry.clone(),
+            ]
+            assert oldest_day == want_oldest_day
+            let title_day = todo.service.list(todo.domain.TodoFilter {
+                created_on: .Some(jan2),
+                sort: .Title,
+            })?
+            let want_title_day: Vec<todo.domain.Todo> = [
+                late_apple.clone(),
+                late_berry.clone(),
+                late_other.clone(),
+                early_report.clone(),
+                late_zebra.clone(),
+            ]
+            assert title_day == want_title_day
+            let latest_late_day = todo.service.list(todo.domain.TodoFilter {
+                title_contains: .Some("late"),
+                created_on: .Some(jan2),
+                sort: .Latest,
+            })?
+            let want_latest_late: Vec<todo.domain.Todo> = [
+                late_berry.clone(),
+                late_zebra.clone(),
+                late_apple.clone(),
+                late_other.clone(),
+            ]
+            assert latest_late_day == want_latest_late
+            let oldest_late_day = todo.service.list(todo.domain.TodoFilter {
+                title_contains: .Some("late"),
+                created_on: .Some(jan2),
+                sort: .Oldest,
+            })?
+            let want_oldest_late: Vec<todo.domain.Todo> = [
+                late_other.clone(),
+                late_apple.clone(),
+                late_zebra.clone(),
+                late_berry.clone(),
+            ]
+            assert oldest_late_day == want_oldest_late
             let title_late = todo.service.list(todo.domain.TodoFilter {
+                title_contains: .Some("late"),
+                sort: .Title,
+            })?
+            let want_title_late: Vec<todo.domain.Todo> = [
+                late_apple.clone(),
+                late_berry.clone(),
+                late_other.clone(),
+                late_zebra.clone(),
+            ]
+            assert title_late == want_title_late
+            let title_late_day = todo.service.list(todo.domain.TodoFilter {
                 title_contains: .Some("late"),
                 created_on: .Some(jan2),
                 sort: .Title,
             })?
-            let want_title_late: Vec<todo.domain.Todo> = [late_apple.clone(), late_other.clone()]
-            assert title_late == want_title_late
-            let day_titles = todo.service.list(todo.domain.TodoFilter {
-                created_on: .Some(jan2),
-                sort: .Title,
-            })?
-            let want_day_titles: Vec<todo.domain.Todo> = [late_apple, late_other, early_report]
-            assert day_titles == want_day_titles
+            assert title_late_day == want_title_late
         }
     }
 }

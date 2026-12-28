@@ -26,7 +26,7 @@ pub fn TodoId.to_i64(id: TodoId) -> i64 {
 
 ## Closed enums
 
-`Status` and `Category` represent finite domain sets:
+`Status`, `Category`, and `TodoSort` represent finite domain sets:
 
 ```blood
 @derive(Copy, Eq, Show)
@@ -43,18 +43,27 @@ pub enum Category {
     Health
     Finance
 }
+
+@derive(Copy, Eq, Show)
+pub enum TodoSort {
+    Latest
+    Oldest
+    Title
+}
 ```
 
-Both enums have helper functions that convert between domain values and storage labels:
+These enums have helper functions that convert between domain values and lowercase labels:
 
 ```blood
 pub fn Status.label(status: Status) -> str
 pub fn Status.from_label(label: str) -> Option<Status>
 pub fn Category.label(category: Category) -> str
 pub fn Category.from_label(label: str) -> Option<Category>
+pub fn TodoSort.label(sort: TodoSort) -> str
+pub fn TodoSort.from_label(label: str) -> Option<TodoSort>
 ```
 
-`label` returns lowercase storage spellings such as `"open"` and `"work"`. `from_label` returns `.Some(...)` for a known label and `.None` for anything else. The SQLite adapter treats an unknown stored label as malformed data instead of inventing a category.
+`label` returns lowercase spellings such as `"open"`, `"work"`, and `"latest"`. `from_label` returns `.Some(...)` for a known label and `.None` for anything else, including case-mismatched labels. The SQLite adapter treats an unknown stored `Status` or `Category` label as malformed data instead of inventing a value; `TodoSort` selects list ordering rather than stored data.
 
 ## The Todo value
 
@@ -110,16 +119,17 @@ pub enum DescriptionEdit {
 
 `Keep` preserves the existing Description, `Clear` sets it to `.None`, and `Set(text)` trims and normalizes `text` the same way `NewTodo` does.
 
-## List filters
+## List filters and ordering
 
 ```blood
 pub struct TodoFilter {
     pub title_contains: Option<str> = .None
     pub created_on: Option<std.time.Date> = .None
+    pub sort: TodoSort = .Latest
 }
 ```
 
-Both fields default to `.None`, so `TodoFilter {}` means "return all Todos". `created_on` uses `std.time.Date` from the standard library.
+Both narrowing fields default to `.None`, and `sort` defaults to `.Latest`, so `TodoFilter {}` means "return all Todos, newest first". `created_on` uses `std.time.Date` from the standard library. `todo.domain.sort_todos(todos, sort)` applies the canonical ordering: `Latest` is creation time descending then `TodoId` descending, `Oldest` is ascending on both, and `Title` is case-insensitive Unicode Title ascending with latest-first tie-breaking.
 
 ## Ownership notes
 
