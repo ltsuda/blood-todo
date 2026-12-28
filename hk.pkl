@@ -1,4 +1,4 @@
-amends "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
+amends "hk:/Config.pkl"
 
 local blood_steps = new Mapping<String, Step> {
     ["blood-check"] {
@@ -9,6 +9,9 @@ local blood_steps = new Mapping<String, Step> {
     }
     ["blood-test"] {
         check = "blood test"
+    }
+    ["blood-vm-test"] {
+        check = "blood test --engine vm domain_tests.blood"
     }
 }
 
