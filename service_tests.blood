@@ -491,3 +491,101 @@ test "list fails with InvalidDate for an impossible creation day" {
         }
     }
 }
+
+test "list applies explicit Latest and Oldest sorts with TodoId tie-breaking" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-list-sort-time")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
+            let first = todo.service.add(todo.domain.NewTodo { title: "alpha" })?
+            let second = todo.service.add(todo.domain.NewTodo { title: "beta" })?
+            std.sys.Clock.Test.advance(std.time.seconds(10))
+            let third = todo.service.add(todo.domain.NewTodo { title: "gamma" })?
+            let latest = todo.service.list(todo.domain.TodoFilter { sort: .Latest })?
+            let want_latest: Vec<todo.domain.Todo> = [third.clone(), second.clone(), first.clone()]
+            assert latest == want_latest
+            let oldest = todo.service.list(todo.domain.TodoFilter { sort: .Oldest })?
+            let want_oldest: Vec<todo.domain.Todo> = [first, second, third]
+            assert oldest == want_oldest
+        }
+    }
+}
+
+test "list sorts Titles case-insensitively with Unicode and latest-first tie-breaking" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-list-sort-title")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
+            let upper_apple = todo.service.add(todo.domain.NewTodo { title: "Apple" })?
+            std.sys.Clock.Test.advance(std.time.seconds(50))
+            let banana = todo.service.add(todo.domain.NewTodo { title: "banana" })?
+            std.sys.Clock.Test.advance(std.time.seconds(50))
+            let lower_apple = todo.service.add(todo.domain.NewTodo { title: "apple" })?
+            std.sys.Clock.Test.advance(std.time.seconds(50))
+            let upper_umlaut = todo.service.add(todo.domain.NewTodo { title: "Äpfel" })?
+            std.sys.Clock.Test.advance(std.time.seconds(50))
+            let lower_umlaut = todo.service.add(todo.domain.NewTodo { title: "äpfel" })?
+            std.sys.Clock.Test.advance(std.time.seconds(50))
+            let zebra = todo.service.add(todo.domain.NewTodo { title: "Zebra" })?
+            let sorted = todo.service.list(todo.domain.TodoFilter { sort: .Title })?
+            let want: Vec<todo.domain.Todo> = [
+                lower_apple,
+                upper_apple,
+                banana,
+                zebra,
+                lower_umlaut,
+                upper_umlaut,
+            ]
+            assert sorted == want
+        }
+    }
+}
+
+test "list combines sorts with Title substring and UTC creation-day filters" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-list-sort-filters")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
+            std.sys.Clock.Test.advance(std.time.seconds(1_704_153_599))
+            let old_report = todo.service.add(todo.domain.NewTodo { title: "Report old" })?
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            let early_report = todo.service.add(todo.domain.NewTodo { title: "report early" })?
+            std.sys.Clock.Test.advance(std.time.seconds(43_200))
+            let late_other = todo.service.add(todo.domain.NewTodo { title: "Other late" })?
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            let late_apple = todo.service.add(todo.domain.NewTodo { title: "apple late" })?
+            let jan2 = std.time.Date {
+                year: 2024,
+                month: std.time.Month(1),
+                day: std.time.Day(2),
+            }
+            let oldest_reports = todo.service.list(todo.domain.TodoFilter {
+                title_contains: .Some("report"),
+                sort: .Oldest,
+            })?
+            let want_oldest_reports: Vec<todo.domain.Todo> = [old_report, early_report.clone()]
+            assert oldest_reports == want_oldest_reports
+            let title_late = todo.service.list(todo.domain.TodoFilter {
+                title_contains: .Some("late"),
+                created_on: .Some(jan2),
+                sort: .Title,
+            })?
+            let want_title_late: Vec<todo.domain.Todo> = [late_apple.clone(), late_other.clone()]
+            assert title_late == want_title_late
+            let day_titles = todo.service.list(todo.domain.TodoFilter {
+                created_on: .Some(jan2),
+                sort: .Title,
+            })?
+            let want_day_titles: Vec<todo.domain.Todo> = [late_apple, late_other, early_report]
+            assert day_titles == want_day_titles
+        }
+    }
+}

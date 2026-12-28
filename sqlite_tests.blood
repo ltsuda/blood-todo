@@ -156,3 +156,112 @@ test "list surfaces malformed stored Status or Category labels as Storage" {
         }
     }
 }
+
+test "direct TodoStore list applies all sorts with tie-breakers and Unicode Title ordering" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-list-sorts")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { todo.sqlite.TodoStore.Sqlite(move db) } {
+            let upper_apple = todo.store.TodoStore.create("Apple", .None, [], 100)?
+            let lower_apple = todo.store.TodoStore.create("apple", .None, [], 200)?
+            let banana = todo.store.TodoStore.create("banana", .None, [], 200)?
+            let upper_umlaut = todo.store.TodoStore.create("Äpfel", .None, [], 300)?
+            let lower_umlaut = todo.store.TodoStore.create("äpfel", .None, [], 300)?
+            let zeta = todo.store.TodoStore.create("zeta", .None, [], 50)?
+            let latest = todo.store.TodoStore.list(todo.domain.TodoFilter { sort: .Latest })?
+            let want_latest: Vec<todo.domain.Todo> = [
+                lower_umlaut.clone(),
+                upper_umlaut.clone(),
+                banana.clone(),
+                lower_apple.clone(),
+                upper_apple.clone(),
+                zeta.clone(),
+            ]
+            assert latest == want_latest
+            let oldest = todo.store.TodoStore.list(todo.domain.TodoFilter { sort: .Oldest })?
+            let want_oldest: Vec<todo.domain.Todo> = [
+                zeta.clone(),
+                upper_apple.clone(),
+                lower_apple.clone(),
+                banana.clone(),
+                upper_umlaut.clone(),
+                lower_umlaut.clone(),
+            ]
+            assert oldest == want_oldest
+            let by_title = todo.store.TodoStore.list(todo.domain.TodoFilter { sort: .Title })?
+            let want_title: Vec<todo.domain.Todo> = [
+                lower_apple,
+                upper_apple,
+                banana,
+                zeta,
+                lower_umlaut,
+                upper_umlaut,
+            ]
+            assert by_title == want_title
+        }
+    }
+}
+
+test "direct TodoStore list combines sorts with Title and UTC day filters" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-list-sort-filters")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        let db = todo.sqlite.open_file(path)?
+        provide { todo.sqlite.TodoStore.Sqlite(move db) } {
+            let old_report = todo.store.TodoStore.create("Report old", .None, [], 1_704_153_599)?
+            let early_report = todo.store.TodoStore.create("report early", .None, [], 1_704_153_600)?
+            let late_other = todo.store.TodoStore.create("Other late", .None, [], 1_704_196_800)?
+            let late_apple = todo.store.TodoStore.create("apple late", .None, [], 1_704_196_801)?
+            let jan2 = std.time.Date {
+                year: 2024,
+                month: std.time.Month(1),
+                day: std.time.Day(2),
+            }
+            let oldest_late = todo.store.TodoStore.list(todo.domain.TodoFilter {
+                title_contains: .Some("LATE"),
+                created_on: .Some(jan2),
+                sort: .Oldest,
+            })?
+            let want_oldest_late: Vec<todo.domain.Todo> = [late_other.clone(), late_apple.clone()]
+            assert oldest_late == want_oldest_late
+            let day_titles = todo.store.TodoStore.list(todo.domain.TodoFilter {
+                created_on: .Some(jan2),
+                sort: .Title,
+            })?
+            let want_day_titles: Vec<todo.domain.Todo> = [late_apple, late_other, early_report.clone()]
+            assert day_titles == want_day_titles
+            let oldest_reports = todo.store.TodoStore.list(todo.domain.TodoFilter {
+                title_contains: .Some("REPORT"),
+                sort: .Oldest,
+            })?
+            let want_oldest_reports: Vec<todo.domain.Todo> = [old_report, early_report]
+            assert oldest_reports == want_oldest_reports
+        }
+    }
+}
+
+test "direct TodoStore list maps malformed stored data to Storage for every sort" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("blood-todo-list-malformed-sorts")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.test.TempDir.join(tmp, "todos.db")?
+        create_malformed_database(path)?
+        let db = todo.sqlite.open_file(path)?
+        provide { todo.sqlite.TodoStore.Sqlite(move db) } {
+            let sorts: [todo.domain.TodoSort; 3] = [.Latest, .Oldest, .Title]
+            for sort in sorts {
+                let result = try {
+                    let _ = todo.store.TodoStore.list(todo.domain.TodoFilter { sort })?
+                    false
+                } catch {
+                    todo.domain.TodoError.Storage { .. } => true,
+                    other => fail other,
+                }
+                assert result
+            }
+        }
+    }
+}
