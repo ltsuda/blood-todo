@@ -204,7 +204,7 @@ test "direct TodoStore list applies all sorts with tie-breakers and Unicode Titl
     }
 }
 
-test "direct TodoStore list combines sorts with Title and UTC day filters" {
+test "direct TodoStore list combines every sort with Title and UTC day filters" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         let tmp = std.test.TempDir.with_prefix("blood-todo-list-sort-filters")?
         defer std.test.TempDir.close_quiet(move tmp)
@@ -215,23 +215,77 @@ test "direct TodoStore list combines sorts with Title and UTC day filters" {
             let early_report = todo.store.TodoStore.create("report early", .None, [], 1_704_153_600)?
             let late_other = todo.store.TodoStore.create("Other late", .None, [], 1_704_196_800)?
             let late_apple = todo.store.TodoStore.create("apple late", .None, [], 1_704_196_801)?
+            let late_zebra = todo.store.TodoStore.create("Zebra late", .None, [], 1_704_196_802)?
+            let late_berry = todo.store.TodoStore.create("berry late", .None, [], 1_704_196_803)?
             let jan2 = std.time.Date {
                 year: 2024,
                 month: std.time.Month(1),
                 day: std.time.Day(2),
             }
+            let latest_late = todo.store.TodoStore.list(todo.domain.TodoFilter {
+                title_contains: .Some("LATE"),
+                created_on: .Some(jan2),
+                sort: .Latest,
+            })?
+            let want_latest_late: Vec<todo.domain.Todo> = [
+                late_berry.clone(),
+                late_zebra.clone(),
+                late_apple.clone(),
+                late_other.clone(),
+            ]
+            assert latest_late == want_latest_late
             let oldest_late = todo.store.TodoStore.list(todo.domain.TodoFilter {
                 title_contains: .Some("LATE"),
                 created_on: .Some(jan2),
                 sort: .Oldest,
             })?
-            let want_oldest_late: Vec<todo.domain.Todo> = [late_other.clone(), late_apple.clone()]
+            let want_oldest_late: Vec<todo.domain.Todo> = [
+                late_other.clone(),
+                late_apple.clone(),
+                late_zebra.clone(),
+                late_berry.clone(),
+            ]
             assert oldest_late == want_oldest_late
+            let title_late = todo.store.TodoStore.list(todo.domain.TodoFilter {
+                title_contains: .Some("LATE"),
+                sort: .Title,
+            })?
+            let want_title_late: Vec<todo.domain.Todo> = [
+                late_apple.clone(),
+                late_berry.clone(),
+                late_other.clone(),
+                late_zebra.clone(),
+            ]
+            assert title_late == want_title_late
+            let title_late_day = todo.store.TodoStore.list(todo.domain.TodoFilter {
+                title_contains: .Some("LATE"),
+                created_on: .Some(jan2),
+                sort: .Title,
+            })?
+            assert title_late_day == want_title_late
+            let latest_day = todo.store.TodoStore.list(todo.domain.TodoFilter {
+                created_on: .Some(jan2),
+                sort: .Latest,
+            })?
+            let want_latest_day: Vec<todo.domain.Todo> = [
+                late_berry.clone(),
+                late_zebra.clone(),
+                late_apple.clone(),
+                late_other.clone(),
+                early_report.clone(),
+            ]
+            assert latest_day == want_latest_day
             let day_titles = todo.store.TodoStore.list(todo.domain.TodoFilter {
                 created_on: .Some(jan2),
                 sort: .Title,
             })?
-            let want_day_titles: Vec<todo.domain.Todo> = [late_apple, late_other, early_report.clone()]
+            let want_day_titles: Vec<todo.domain.Todo> = [
+                late_apple.clone(),
+                late_berry.clone(),
+                late_other.clone(),
+                early_report.clone(),
+                late_zebra.clone(),
+            ]
             assert day_titles == want_day_titles
             let oldest_reports = todo.store.TodoStore.list(todo.domain.TodoFilter {
                 title_contains: .Some("REPORT"),
