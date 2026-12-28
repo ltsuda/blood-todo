@@ -240,46 +240,42 @@ priv fn prepare_database(path: str, cmd_path: str) -> () needs { std.sys.Fs } fa
     }
 }
 
-/// Opens the SQLite database at `path` once through the existing adapter, mapping storage failures to a runtime storage failure.
-priv fn open_database(path: str, cmd_path: str) -> bsqlite.Database needs { std.sys.Fs } fails { Failure } {
-    try {
-        todo.sqlite.open_file(path)?
-    } catch {
-        todo.domain.TodoError.Storage { message } => fail Failure.Runtime {
+/// Opens the SQLite database at `path` once through the existing adapter, optionally requiring an initialized schema, and maps storage failures to a runtime storage failure.
+priv fn open_database(path: str, cmd_path: str, initialized_only: bool) -> bsqlite.Database needs { std.sys.Fs } fails { Failure } {
+    let opened: Result<bsqlite.Database, todo.domain.TodoError> = if initialized_only {
+        try {
+            .Ok(todo.sqlite.open_initialized_file(path)?)
+        } catch {
+            error => .Err(error)
+        }
+    } else {
+        try {
+            .Ok(todo.sqlite.open_file(path)?)
+        } catch {
+            error => .Err(error)
+        }
+    }
+    match opened {
+        .Ok(db) => db,
+        .Err(todo.domain.TodoError.Storage { message }) => fail Failure.Runtime {
             kind: "storage"
-            message
+            message: message.clone()
             cmd: cmd_path.clone()
         },
-        other => fail map_todo_error(other, cmd_path)
+        .Err(other) => fail map_todo_error(other, cmd_path),
     }
 }
 
-/// Opens an existing SQLite database at `path` without creating directories or files, failing with a storage error when it has not been initialized.
+/// Opens an existing initialized SQLite database at `path` without creating directories or files, failing with a storage error when it has not been initialized.
 priv fn open_initialized_database(path: str, cmd_path: str) -> bsqlite.Database needs { std.sys.Fs } fails { Failure } {
-    let exists = try {
-        std.sys.Fs.exists(path)?
-    } catch {
-        error => fail Failure.Runtime {
-            kind: "io_error"
-            message: std.text.show(error)
-            cmd: cmd_path.clone()
-        }
-    }
-    if !exists {
-        fail Failure.Runtime {
-            kind: "storage"
-            message: "database not initialized; run btd init"
-            cmd: cmd_path.clone()
-        }
-    }
-    open_database(path, cmd_path)?
+    open_database(path, cmd_path, true)?
 }
 
 /// Executes `btd init`, creates missing parent directories, initializes the SQLite database, and writes the confirmation.
 priv fn execute_init(db: Option<str>, json_mode: bool, cmd: cli.CmdId, cmd_path: str) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let path = resolve_database(db, cmd, cmd_path)?
     prepare_database(path, cmd_path)?
-    let db_handle = open_database(path, cmd_path)?
+    let db_handle = open_database(path, cmd_path, false)?
     provide { todo.sqlite.TodoStore.Sqlite(move db_handle) } {
         ()
     }

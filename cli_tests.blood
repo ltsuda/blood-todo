@@ -203,6 +203,38 @@ test "commands reject an uninitialized database without creating files" {
     }
 }
 
+test "existing uninitialized files are not migrated by non-init commands" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-empty-file")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let dir = std.test.TempDir.join(tmp, "files")?
+        std.sys.Fs.make_dir_all(dir)?
+        let zero_db = std.path.join(dir, "zero.db")
+        std.sys.Fs.write_atomic(zero_db, [])?
+        let zero_create = invoke(["create", "x", "--db", zero_db.clone()])
+        assert zero_create.code == 1 && zero_create.stdout == ""
+        assert zero_create.stderr == "error: database not initialized; run btd init\n"
+        let zero_json = invoke(["get", "1", "--json", "--db", zero_db.clone()])
+        assert zero_json.code == 1 && zero_json.stdout == ""
+        assert zero_json.stderr == "{\"kind\":\"storage\",\"cmd\":\"btd get\",\"message\":\"database not initialized; run btd init\"}\n"
+        let zero_again = invoke(["get", "1", "--db", zero_db.clone()])
+        assert zero_again.code == 1 && zero_again.stderr == "error: database not initialized; run btd init\n"
+        let empty_sqlite = std.path.join(dir, "empty-sqlite.db")
+        let raw = bsqlite.Database.open_rw(empty_sqlite)?
+        bsqlite.Database.close(move raw)
+        let get_empty = invoke(["get", "1", "--db", empty_sqlite.clone()])
+        assert get_empty.code == 1 && get_empty.stdout == ""
+        assert get_empty.stderr == "error: database not initialized; run btd init\n"
+        let empty_again = invoke(["get", "1", "--db", empty_sqlite])
+        assert empty_again.code == 1 && empty_again.stderr == "error: database not initialized; run btd init\n"
+        let init_zero = invoke(["init", "--db", zero_db.clone()])
+        assert init_zero.code == 0 && init_zero.stderr == ""
+        let after_init = invoke(["create", "after init", "--db", zero_db])
+        assert after_init.code == 0 && after_init.stderr == ""
+    }
+}
+
 test "create and get print human tables and JSON and persist across invocations" {
     provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
         let tmp = std.test.TempDir.with_prefix("btd-create-get")?
