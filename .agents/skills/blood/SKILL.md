@@ -2,7 +2,7 @@
 description: Write, test and ship Blood code, or work on the Blood compiler. Use when a task touches `.blood` files, a `package.blood` or `workspace.blood`, a Blood store directory, `@derive`, the compiler under `compiler/`, or a Blood diagnostic that needs decoding.
 metadata:
     github-path: skills/blood
-    github-ref: refs/tags/v0.0.24
+    github-ref: refs/tags/v0.0.25
     github-repo: https://github.com/anomalyco/blood
     github-repo-id: "1493371032"
     github-tree-sha: 1556375833a8fdba93dfa93814fae9fbe2172518
@@ -19,7 +19,7 @@ Store-backed `.blood` language (store in the user cache; `--db DIR` / `$BLOOD_DB
 
 > **Pre-alpha:** No back-compat before 1.0. Crypto (`std.crypto`, `std.hash` BLAKE3, `pkg/bls`, `pkg/jwt`, `pkg/kzg`, `pkg/merkle`, `pkg/secp256k1`) and TLS (`pkg/tls`, `pkg/tls/io`, `pkg/http/tls`) are unaudited — **not for production**.
 
-The `v0.0.24` snapshot matches the syntax below.
+The `v0.0.25` snapshot matches the syntax below.
 
 ## Write this
 
@@ -164,7 +164,7 @@ Global flags: `--db`, `--store-branch` (not `test`), `--json`, `--color`, `--no-
 ```sh
 (
   set -eu
-  ver=0.0.24
+  ver=0.0.25
   platform=$(uname -sm) || exit 1
   case "$platform" in
     "Darwin arm64") host=macos-arm64 ;;
