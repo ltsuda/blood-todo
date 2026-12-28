@@ -58,7 +58,7 @@ graph TD
     Bsqlite --> Db
 ```
 
-- `todo.domain` has no SQLite, filesystem, HTTP, or UI dependencies. It defines `TodoId`, `Status`, `Category`, `Todo`, `NewTodo`, `EditTodo`, `DescriptionEdit`, `TodoFilter`, `TodoError`, and the pure validation helpers.
+- `todo.domain` has no SQLite, filesystem, HTTP, or UI dependencies. It defines `TodoId`, `Status`, `Category`, `Todo`, `NewTodo`, `EditTodo`, `DescriptionEdit`, `TodoSort`, `TodoFilter`, `TodoError`, and the pure validation and sorting helpers.
 - `todo.store` defines the `TodoStore` service with `create`, `get`, `list`, `save`, and `delete`, all failing with `TodoError`.
 - `todo.sqlite` implements `TodoStore.Sqlite`, owns the linear `bsqlite.Database` through a `Mutex`, runs schema migrations through `PRAGMA user_version`, and maps storage failures to `TodoError.Storage`.
 - `todo.service` is the primary use-case boundary. It gets time from `std.sys.Clock` and persists through `TodoStore`.
@@ -99,7 +99,7 @@ The project vocabulary is defined in [`GLOSSARY.md`](GLOSSARY.md). In short:
 - **Add:** Title is trimmed and must be non-empty; Description is trimmed and blank text becomes absent; Categories must be unique and are canonicalized to Work, Personal, Home, Health, Finance order. A new Open Todo gets a new `TodoId` and UTC Unix-second creation time from `std.sys.Clock`.
 - **Get / edit / delete:** `get` and `edit` fail with `NotFound` for a missing Todo. `edit` changes only Title, Description (Keep, Clear, or Set), and Categories (keep, replace, or clear) while preserving `TodoId`, creation time, Status, and allowing edits on Open or Completed Todos. `delete` removes the Todo and its Category rows permanently.
 - **Complete / undo:** `complete` sets Status to Completed and `undo` sets it to Open. Both are idempotent, returning the existing Todo unchanged when it is already in the target Status, and fail with `NotFound` when absent.
-- **List:** returns Todos ordered by creation time descending and then `TodoId` descending. Optional filters combine with AND semantics: a case-insensitive Title substring (empty matches all) and a UTC creation day (impossible dates fail with `InvalidDate`).
+- **List:** returns Todos ordered by `TodoFilter.sort`, which defaults to `Latest` (creation time descending, then `TodoId` descending). `Oldest` reverses that order by creation time and `TodoId` ascending; `Title` sorts case-insensitively by Unicode-lowercased Title ascending using Blood's bytewise comparison, breaking ties newest-first by creation time and then `TodoId`. Optional filters combine with AND semantics: a case-insensitive Title substring (empty matches all) and a UTC creation day (impossible dates fail with `InvalidDate`).
 - **Failures:** invalid input fails with `EmptyTitle`, `DuplicateCategory`, or `InvalidDate`; missing Todos fail with `NotFound`; storage and malformed stored data fail with `Storage { message }`. Callers match error variants rather than parsing messages.
 
 ## Learning guides

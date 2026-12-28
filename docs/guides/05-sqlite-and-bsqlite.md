@@ -77,11 +77,13 @@ Each transaction commits all changes together or rolls back on failure. `save` a
 
 ## Listing and filtering
 
-`list_todos` selects Todo columns ordered by `created_at DESC, id DESC`.
+`list_todos` uses a hybrid execution strategy without changing the schema or `idx_todos_created`:
 
+- **Latest and Oldest ordering:** `Latest` uses SQL `ORDER BY created_at DESC, id DESC`, and `Oldest` uses SQL `ORDER BY created_at ASC, id ASC`. Both can use the creation index, and the SQL order is preserved after rows are decoded and filtered in Blood.
+- **Title ordering:** `Title` selects rows with no SQL `ORDER BY`, decodes them and applies the Blood-side Title filter, then orders the matches with the canonical `todo.domain.sort_todos(..., .Title)`. That uses `std.text.lower` and `std.text.cmp` instead of SQLite's ASCII-only case folding.
 - **Creation day:** `TodoFilter.created_on` is converted to a UTC second range using `std.time.days_from_civil(day) * seconds_per_day` and `start + seconds_per_day`. SQL applies `created_at >= ?1 AND created_at < ?2` with `bsqlite.OwnedVal.Int` bindings.
-- **Title substring:** matching runs in Blood after rows are read and ordered. A missing or empty substring matches all Todos; otherwise the check short-circuits `raw.is_empty()` and then uses `std.text.lower(todo.title).contains(std.text.lower(raw))`. This avoids SQLite `LIKE` case-folding and escaping differences.
-- **AND semantics:** SQL narrows by day, then Blood skips rows that fail the title filter, so both criteria must match. The original SQL ordering is preserved.
+- **Title substring:** matching runs in Blood after rows are read. A missing or empty substring matches all Todos; otherwise the check short-circuits `raw.is_empty()` and then uses `std.text.lower(todo.title).contains(std.text.lower(raw))`. This avoids SQLite `LIKE` case-folding and escaping differences.
+- **AND semantics:** SQL narrows by day, then Blood skips rows that fail the title filter, so both criteria must match. Title ordering runs only after both filters have selected the matching Todos.
 
 ## Resource safety
 

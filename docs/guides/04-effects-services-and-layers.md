@@ -36,9 +36,9 @@ pub service TodoStore {
 - `get` fails with `NotFound` when the id is absent.
 - `save` fully replaces mutable fields, preserves stored creation time, and fails with `NotFound` when the id is absent.
 - `delete` permanently removes the Todo and fails with `NotFound` when the id is absent.
-- `list` returns ordered, filtered Todos and maps storage problems to `Storage`.
+- `list` returns filtered Todos ordered by `TodoFilter.sort` (`Latest`, `Oldest`, or `Title`), applies Title substring and UTC creation-day filters with AND semantics, and maps storage problems to `Storage`.
 
-The service depends on this contract, never on `bsqlite` or SQL.
+The service depends on this contract, never on `bsqlite` or SQL. `todo.service.list` validates `created_on` as a real date and forwards `filter.sort` unchanged to `TodoStore.list`.
 
 ## Implementing the service with a layer
 

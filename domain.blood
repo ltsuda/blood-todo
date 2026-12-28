@@ -128,12 +128,62 @@ pub struct EditTodo {
     pub categories: Option<Vec<Category>> = .None
 }
 
-/// Optional narrowing criteria for a Todo list.
+/// The ordering chosen for a Todo list.
+@derive(Copy, Eq, Show)
+pub enum TodoSort {
+    /// Newest creation time first, then highest TodoId first.
+    Latest
+    /// Oldest creation time first, then lowest TodoId first.
+    Oldest
+    /// Case-insensitive Title ascending, breaking ties newest first and then highest TodoId first.
+    Title
+}
+
+/// Returns the lowercase label for `sort`: "latest", "oldest", or "title".
+pub fn TodoSort.label(sort: TodoSort) -> str {
+    match sort {
+        .Latest => "latest"
+        .Oldest => "oldest"
+        .Title => "title"
+    }
+}
+
+/// Parses `label` into a TodoSort, returning the matching TodoSort for a known lowercase label and None otherwise.
+pub fn TodoSort.from_label(label: str) -> Option<TodoSort> {
+    match label {
+        "latest" => .Some(.Latest)
+        "oldest" => .Some(.Oldest)
+        "title" => .Some(.Title)
+        _ => .None
+    }
+}
+
+/// Optional narrowing and ordering criteria for a Todo list.
 pub struct TodoFilter {
     /// The case-insensitive Title substring to match, or None to match every Title; an empty substring matches all Todos.
     pub title_contains: Option<str> = .None
     /// The UTC calendar day of creation to match, or None to match every day.
     pub created_on: Option<std.time.Date> = .None
+    /// The ordering applied to the matching Todos, defaulting to Latest.
+    pub sort: TodoSort = .Latest
+}
+
+/// Returns a new list holding the Todos in `todos` ordered by `sort`: Latest is creation time descending then TodoId descending, Oldest is creation time ascending then TodoId ascending, and Title is case-insensitive Unicode Title ascending with blood bytewise comparison and ties broken creation time descending then TodoId descending.
+pub fn sort_todos(todos: [todo.domain.Todo], sort: todo.domain.TodoSort) -> Vec<todo.domain.Todo> {
+    let ordered: Vec<todo.domain.Todo> = []
+    for todo in todos {
+        ordered.push(todo.clone())
+    }
+    ordered.sort_by { a, b =>
+        match sort {
+            .Latest => b.created_at.cmp(a.created_at).then(b.id.to_i64().cmp(a.id.to_i64())),
+            .Oldest => a.created_at.cmp(b.created_at).then(a.id.to_i64().cmp(b.id.to_i64())),
+            .Title => std.text.cmp(std.text.lower(a.title), std.text.lower(b.title))
+                .then(b.created_at.cmp(a.created_at))
+                .then(b.id.to_i64().cmp(a.id.to_i64())),
+        }
+    }
+    ordered
 }
 
 /// Every failure the Todo domain reports.

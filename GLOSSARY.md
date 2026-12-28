@@ -32,8 +32,12 @@ _Avoid_: Notes, body, details
 How an edit changes a Todo's Description: Keep it, Clear it, or Set it to new text.
 _Avoid_: Description patch, notes mode
 
+**TodoSort**:
+The ordering chosen for a Todo list: Latest (creation time and TodoId descending), Oldest (creation time and TodoId ascending), or Title (case-insensitive title ascending with newest-first tie-breaking).
+_Avoid_: Sort mode, order by
+
 **TodoFilter**:
-Optional narrowing criteria for a Todo list: a case-insensitive title substring and a UTC calendar day.
+Optional narrowing and ordering criteria for a Todo list: a case-insensitive title substring, a UTC calendar day, and a TodoSort.
 _Avoid_: Query, search params
 
 **TodoError**:

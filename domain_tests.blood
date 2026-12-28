@@ -121,3 +121,147 @@ test "calendar day validation accepts real dates and rejects impossible dates wi
     }
     assert rejected
 }
+
+/// Builds an Open Todo with `id`, `title`, and `created_at` for sorting tests.
+priv fn sort_todo(id: i64, title: str, created_at: i64) -> todo.domain.Todo {
+    todo.domain.Todo {
+        id: todo.domain.TodoId.from_i64(id),
+        title: title.clone(),
+        description: .None,
+        status: .Open,
+        categories: [],
+        created_at,
+    }
+}
+
+/// Whether `a` should come before or with `b` under the documented `sort` order.
+priv fn comes_before(a: todo.domain.Todo, b: todo.domain.Todo, sort: todo.domain.TodoSort) -> bool {
+    match sort {
+        .Latest => a.created_at > b.created_at || (a.created_at == b.created_at && a.id.to_i64() >= b.id.to_i64()),
+        .Oldest => a.created_at < b.created_at || (a.created_at == b.created_at && a.id.to_i64() <= b.id.to_i64()),
+        .Title => {
+            let lowered = std.text.cmp(std.text.lower(a.title), std.text.lower(b.title))
+            if lowered == .Equal {
+                a.created_at > b.created_at || (a.created_at == b.created_at && a.id.to_i64() >= b.id.to_i64())
+            } else {
+                lowered == .Less
+            }
+        },
+    }
+}
+
+/// Whether `ids` holds each TodoId in `todos` exactly once in the same length as `todos`.
+priv fn is_permutation(todos: Vec<todo.domain.Todo>, sorted: Vec<todo.domain.Todo>) -> bool {
+    if todos.len() != sorted.len() {
+        return false
+    }
+    for todo in todos {
+        let count: u64 = 0
+        for item in sorted {
+            if item.id == todo.id {
+                count += 1
+            }
+        }
+        if count != 1 {
+            return false
+        }
+    }
+    true
+}
+
+test "TodoSort labels round-trip and reject unknown or mismatched labels" {
+    assert todo.domain.TodoSort.Latest.label() == "latest"
+    assert todo.domain.TodoSort.Oldest.label() == "oldest"
+    assert todo.domain.TodoSort.Title.label() == "title"
+    assert todo.domain.TodoSort.from_label("latest") == .Some(.Latest)
+    assert todo.domain.TodoSort.from_label("oldest") == .Some(.Oldest)
+    assert todo.domain.TodoSort.from_label("title") == .Some(.Title)
+    assert todo.domain.TodoSort.from_label("Latest") == .None
+    assert todo.domain.TodoSort.from_label("unknown") == .None
+}
+
+test "TodoFilter defaults to the Latest sort" {
+    let filter = todo.domain.TodoFilter {}
+    assert filter.sort == todo.domain.TodoSort.Latest
+}
+
+test "sort_todos orders latest and oldest with TodoId tie-breaking" {
+    let input: Vec<todo.domain.Todo> = [
+        sort_todo(1, "alpha", 10),
+        sort_todo(2, "beta", 20),
+        sort_todo(3, "gamma", 20),
+        sort_todo(4, "delta", 5),
+    ]
+    let latest = todo.domain.sort_todos(input, .Latest)
+    let want_latest: Vec<todo.domain.Todo> = [
+        sort_todo(3, "gamma", 20),
+        sort_todo(2, "beta", 20),
+        sort_todo(1, "alpha", 10),
+        sort_todo(4, "delta", 5),
+    ]
+    assert latest == want_latest
+    let oldest = todo.domain.sort_todos(input, .Oldest)
+    let want_oldest: Vec<todo.domain.Todo> = [
+        sort_todo(4, "delta", 5),
+        sort_todo(1, "alpha", 10),
+        sort_todo(2, "beta", 20),
+        sort_todo(3, "gamma", 20),
+    ]
+    assert oldest == want_oldest
+    let empty: Vec<todo.domain.Todo> = []
+    assert todo.domain.sort_todos(empty, .Latest).is_empty()
+}
+
+test "sort_todos orders title case-insensitively with Unicode and latest-first tie-breaking" {
+    let input: Vec<todo.domain.Todo> = [
+        sort_todo(1, "Apple", 100),
+        sort_todo(2, "apple", 200),
+        sort_todo(3, "banana", 50),
+        sort_todo(4, "Äpfel", 300),
+        sort_todo(5, "äpfel", 400),
+        sort_todo(6, "Zebra", 10),
+    ]
+    let sorted = todo.domain.sort_todos(input, .Title)
+    let ids: Vec<i64> = []
+    for todo in sorted {
+        ids.push(todo.id.to_i64())
+    }
+    assert ids == [2, 1, 3, 6, 5, 4]
+}
+
+test "sort_todos is a deterministic permutation matching comparator order and latest/oldest reversal" {
+    let proof: verify.Proof<()> = verify.check(name: "sort_todos_properties", seed: 2027u64, trials: 150u64, shrink_replays: 100u64) { mut t =>
+        let pool: [str; 8] = ["apple", "Apple", "banana", "Banana", "Äpfel", "äpfel", "cherry", "date"]
+        let times: [i64; 5] = [0, 1, 1, 2, 3]
+        let count = t.uint_span(0u64, 24u64)
+        let todos: Vec<todo.domain.Todo> = []
+        for i in 0..count {
+            let title = pool[t.pick(8u64)].clone()
+            let created_at = times[t.pick(5u64)]
+            todos.push(sort_todo(i.to_i64(), title, created_at))
+        }
+        let sorts: [todo.domain.TodoSort; 3] = [.Latest, .Oldest, .Title]
+        let ok: bool = true
+        for sort in sorts {
+            let sorted = todo.domain.sort_todos(todos, sort)
+            let again = todo.domain.sort_todos(todos, sort)
+            if !is_permutation(todos, sorted) || !(sorted == again) {
+                ok = false
+            }
+            for i in 0..sorted.len() {
+                if i + 1 < sorted.len() && !comes_before(sorted[i], sorted[i + 1], sort) {
+                    ok = false
+                }
+            }
+        }
+        let latest = todo.domain.sort_todos(todos, .Latest)
+        let oldest = todo.domain.sort_todos(todos, .Oldest)
+        for i in 0..latest.len() {
+            if !(latest[i] == oldest[latest.len() - 1 - i]) {
+                ok = false
+            }
+        }
+        ok
+    }
+    assert proof is .Sampled { .. }
+}
