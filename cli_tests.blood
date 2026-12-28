@@ -25,9 +25,26 @@ priv fn invoke(args: Vec<str>) -> Outcome needs {
     }
 }
 
+/// Initializes the database at `db` through btd init and checks the command succeeds silently on stderr.
+priv fn init_database(db: str) needs {
+    std.sys.Stdio,
+    std.sys.Stdio.CaptureControl,
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Clock,
+} {
+    let result = invoke(["--db", db.clone(), "init"])
+    assert result.code == 0 && result.stderr == ""
+}
+
 /// The full root help page shared by `btd -h` and `btd --help`.
 priv fn root_help_text() -> str {
-    "Manage todos stored in a local SQLite database.\n\nUsage: btd [OPTIONS] <COMMAND>\n\nCommands:\n  create  Add a new todo.\n  get     Show one todo.\n\nOptions:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n  -h, --help       Print help\n  -V, --version    Print version\n"
+    "Manage todos stored in a local SQLite database.\n\nUsage: btd [OPTIONS] <COMMAND>\n\nCommands:\n  init    Initialize the todo database.\n  create  Add a new todo.\n  get     Show one todo.\n\nOptions:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n  -h, --help       Print help\n  -V, --version    Print version\n"
+}
+
+/// The full init help page.
+priv fn init_help_text() -> str {
+    "Initialize the todo database.\n\nUsage: btd init\n\nOptions:\n  -h, --help  Print help\n\nGlobal Options:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n"
 }
 
 /// The full create help page.
@@ -60,11 +77,20 @@ test "root help prints locked copy and has no database side effects" {
     }
 }
 
-test "subcommand help prints locked create and get copy" {
+test "subcommand help prints locked init, create, and get copy" {
     provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
         let tmp = std.test.TempDir.with_prefix("btd-subhelp")?
         defer std.test.TempDir.close_quiet(move tmp)
         std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let init_long = invoke(["init", "--help"])
+        assert init_long.code == 0 && init_long.stderr == ""
+        assert init_long.stdout == init_help_text()
+        let init_short = invoke(["init", "-h"])
+        assert init_short.code == 0 && init_short.stderr == ""
+        assert init_short.stdout == init_help_text()
+        let init_json = invoke(["--json", "init", "-h"])
+        assert init_json.code == 0 && init_json.stderr == ""
+        assert init_json.stdout == init_help_text()
         let create_long = invoke(["create", "--help"])
         assert create_long.code == 0 && create_long.stderr == ""
         assert create_long.stdout == create_help_text()
@@ -107,12 +133,83 @@ test "version prints btd and the package version and ignores json" {
     }
 }
 
+test "init creates the default database and later commands reuse it without --db" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-init-default")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = std.test.TempDir.path(tmp)
+        std.sys.Env.Test.set("HOME", home)
+        let default_db = std.path.join(home, ".local/share/btd/todos.db")
+        let initialized = invoke(["init"])
+        assert initialized.code == 0 && initialized.stderr == ""
+        assert initialized.stdout == "Initialized database at $default_db.\n"
+        assert std.sys.Fs.exists(default_db)?
+        let created = invoke(["create", "after init"])
+        assert created.code == 0 && created.stderr == ""
+        let fetched = invoke(["get", "1"])
+        assert fetched.code == 0 && fetched.stderr == ""
+        assert fetched.stdout.contains("after init")
+        let custom = std.test.TempDir.join(tmp, "custom/todos.db")?
+        let custom_init = invoke(["init", "--json", "--db", custom.clone()])
+        assert custom_init.code == 0 && custom_init.stderr == ""
+        assert custom_init.stdout == "{\"initialized\":true,\"path\":\"${custom}\"}\n"
+        assert std.sys.Fs.exists(custom)?
+    }
+}
+
+test "init is idempotent and preserves existing Todos" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-init-idempotent")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
+        let created = invoke(["create", "keep me", "--db", db.clone()])
+        assert created.code == 0 && created.stderr == ""
+        let again = invoke(["init", "--db", db.clone()])
+        assert again.code == 0 && again.stderr == ""
+        assert again.stdout == "Initialized database at $db.\n"
+        let fetched = invoke(["get", "1", "--db", db])
+        assert fetched.code == 0 && fetched.stderr == ""
+        assert fetched.stdout.contains("keep me")
+    }
+}
+
+test "commands reject an uninitialized database without creating files" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-uninitialized")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let fresh = std.test.TempDir.join(tmp, "fresh/todos.db")?
+        let fresh_parent = std.test.TempDir.join(tmp, "fresh")?
+        let get_before = invoke(["get", "1", "--db", fresh.clone()])
+        assert get_before.code == 1 && get_before.stdout == ""
+        assert get_before.stderr == "error: database not initialized; run btd init\n"
+        let get_json = invoke(["get", "1", "--json", "--db", fresh.clone()])
+        assert get_json.code == 1 && get_json.stdout == ""
+        assert get_json.stderr == "{\"kind\":\"storage\",\"cmd\":\"btd get\",\"message\":\"database not initialized; run btd init\"}\n"
+        let create_before = invoke(["create", "x", "--db", fresh.clone()])
+        assert create_before.code == 1 && create_before.stdout == ""
+        assert create_before.stderr == "error: database not initialized; run btd init\n"
+        let refused = invoke(["init", "--bogus", "--db", fresh.clone()])
+        assert refused.code == 2 && refused.stdout == ""
+        assert !(std.sys.Fs.exists(fresh_parent)?)
+        assert !(std.sys.Fs.exists(fresh)?)
+        let initialized = invoke(["init", "--db", fresh.clone()])
+        assert initialized.code == 0 && initialized.stderr == ""
+        assert std.sys.Fs.exists(fresh)?
+        let after = invoke(["get", "1", "--db", fresh])
+        assert after.code == 1 && after.stderr == "error: todo not found\n"
+    }
+}
+
 test "create and get print human tables and JSON and persist across invocations" {
     provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
         let tmp = std.test.TempDir.with_prefix("btd-create-get")?
         defer std.test.TempDir.close_quiet(move tmp)
         std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
         let db = std.test.TempDir.join(tmp, "nested/data/todos.db")?
+        init_database(db)
         std.sys.Clock.Test.advance(std.time.seconds(1_704_067_200))
         let created = invoke(["create", "-d", "  Get 2%  ", "  Buy milk  ", "-c", "health", "--db", db.clone(), "-c", "home"])
         assert created.code == 0 && created.stderr == ""
@@ -140,6 +237,7 @@ test "create trims blank input through core and surfaces domain errors in human 
         defer std.test.TempDir.close_quiet(move tmp)
         std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
         let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
         let blank = invoke(["create", "   ", "--db", db.clone()])
         assert blank.code == 1 && blank.stdout == ""
         assert blank.stderr == "error: title must not be empty\n"
@@ -216,6 +314,9 @@ test "usage errors use clap blocks or JSON including json prescan across failure
         let empty_db_json = invoke(["--json", "create", "x", "--db", ""])
         assert empty_db_json.code == 2 && empty_db_json.stdout == ""
         assert empty_db_json.stderr == "{\"kind\":\"custom\",\"cmd\":\"btd create\",\"message\":\"--db path must not be empty\"}\n"
+        let empty_db_init = invoke(["--json", "init", "--db", ""])
+        assert empty_db_init.code == 2 && empty_db_init.stdout == ""
+        assert empty_db_init.stderr == "{\"kind\":\"custom\",\"cmd\":\"btd init\",\"message\":\"--db path must not be empty\"}\n"
         let never_db = std.test.TempDir.join(tmp, "never/todos.db")?
         let refused = invoke(["create", "x", "--db", never_db.clone(), "-c", "Bad"])
         assert refused.code == 2 && refused.stdout == ""
@@ -238,22 +339,28 @@ test "database resolution prefers --db then BTD_DB then absolute XDG then home" 
         let home_db = std.path.join(home, ".local/share/btd/todos.db")
         std.sys.Env.Test.set("BTD_DB", env_db)
         std.sys.Env.Test.set("XDG_DATA_HOME", xdg)
-        let from_env = invoke(["create", "env todo"])
-        assert from_env.code == 0 && from_env.stderr == ""
+        let env_init = invoke(["init"])
+        assert env_init.code == 0 && env_init.stderr == ""
         assert std.sys.Fs.exists(env_db)?
         assert !(std.sys.Fs.exists(flag_db)?)
         assert !(std.sys.Fs.exists(xdg_db)?)
+        let from_env = invoke(["create", "env todo"])
+        assert from_env.code == 0 && from_env.stderr == ""
+        let flag_init = invoke(["--db", flag_db.clone(), "init"])
+        assert flag_init.code == 0 && flag_init.stderr == ""
+        assert std.sys.Fs.exists(flag_db)?
         let from_flag = invoke(["--db", flag_db.clone(), "create", "flag todo"])
         assert from_flag.code == 0 && from_flag.stderr == ""
-        assert std.sys.Fs.exists(flag_db)?
         let flag_get = invoke(["get", "1", "--db", flag_db])
         assert flag_get.code == 0 && flag_get.stdout.contains("flag todo")
         let env_get = invoke(["get", "1", "--db", env_db])
         assert env_get.code == 0 && env_get.stdout.contains("env todo")
         std.sys.Env.Test.unset("BTD_DB")
+        let xdg_init = invoke(["init"])
+        assert xdg_init.code == 0 && xdg_init.stderr == ""
+        assert std.sys.Fs.exists(xdg_db)?
         let from_xdg = invoke(["create", "xdg todo"])
         assert from_xdg.code == 0 && from_xdg.stderr == ""
-        assert std.sys.Fs.exists(xdg_db)?
         std.sys.Env.Test.set("BTD_DB", "")
         let from_empty_env = invoke(["create", "xdg two"])
         assert from_empty_env.code == 0 && from_empty_env.stderr == ""
@@ -261,14 +368,21 @@ test "database resolution prefers --db then BTD_DB then absolute XDG then home" 
         assert xdg_get.code == 0 && xdg_get.stdout.contains("xdg two")
         std.sys.Env.Test.unset("BTD_DB")
         std.sys.Env.Test.set("XDG_DATA_HOME", "relative/xdg")
+        let home_init = invoke(["init"])
+        assert home_init.code == 0 && home_init.stderr == ""
+        assert std.sys.Fs.exists(home_db)?
         let from_relative_xdg = invoke(["create", "home todo"])
         assert from_relative_xdg.code == 0 && from_relative_xdg.stderr == ""
-        assert std.sys.Fs.exists(home_db)?
         std.sys.Env.Test.set("XDG_DATA_HOME", "")
         let from_empty_xdg = invoke(["create", "home two"])
         assert from_empty_xdg.code == 0 && from_empty_xdg.stderr == ""
-        let home_get = invoke(["get", "2", "--db", home_db])
+        let home_get = invoke(["get", "2", "--db", home_db.clone()])
         assert home_get.code == 0 && home_get.stdout.contains("home two")
+        std.sys.Env.Test.unset("XDG_DATA_HOME")
+        let from_unset_xdg = invoke(["create", "home three"])
+        assert from_unset_xdg.code == 0 && from_unset_xdg.stderr == ""
+        let home_three = invoke(["get", "3", "--db", home_db])
+        assert home_three.code == 0 && home_three.stdout.contains("home three")
     }
 }
 
@@ -279,9 +393,12 @@ test "database paths are used verbatim without trimming" {
         std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
         let spaced_dir = std.test.TempDir.join(tmp, "  padded  ")?
         let spaced_db = std.path.join(spaced_dir, "todos.db")
-        let result = invoke(["create", "verbatim", "--db", spaced_db.clone()])
+        let result = invoke(["init", "--db", spaced_db.clone()])
         assert result.code == 0 && result.stderr == ""
+        assert result.stdout == "Initialized database at $spaced_db.\n"
         assert std.sys.Fs.exists(spaced_db)?
+        let created = invoke(["create", "verbatim", "--db", spaced_db])
+        assert created.code == 0 && created.stderr == ""
         let trimmed = std.test.TempDir.join(tmp, "padded")?
         assert !(std.sys.Fs.exists(trimmed)?)
     }
@@ -309,14 +426,14 @@ test "parent creation failure and storage failures map to locked runtime errors"
         let blocker = std.test.TempDir.join(tmp, "blocker")?
         std.sys.write_text(blocker, "x")?
         let blocked_db = std.path.join(blocker, "todos.db")
-        let io_human = invoke(["create", "x", "--db", blocked_db.clone()])
+        let io_human = invoke(["init", "--db", blocked_db.clone()])
         assert io_human.code == 1 && io_human.stdout == ""
         assert io_human.stderr.starts_with("error: ")
         assert io_human.stderr.contains("blocker")
-        let io_json = invoke(["create", "x", "--json", "--db", blocked_db])
+        let io_json = invoke(["init", "--json", "--db", blocked_db])
         assert io_json.code == 1 && io_json.stdout == ""
         assert io_json.stderr.contains("\"kind\":\"io_error\"")
-        assert io_json.stderr.contains("\"cmd\":\"btd create\"")
+        assert io_json.stderr.contains("\"cmd\":\"btd init\"")
         let schema_db = std.test.TempDir.join(tmp, "schema/todos.db")?
         std.sys.Fs.make_dir_all(std.path.parent(schema_db) ?? "")?
         let raw = bsqlite.Database.open_rw(schema_db)?
@@ -339,10 +456,10 @@ test "parent creation failure and storage failures map to locked runtime errors"
         assert schema_json.stderr == "{\"kind\":\"storage\",\"cmd\":\"btd get\",\"message\":\"unsupported schema version 2\"}\n"
         let as_dir = std.test.TempDir.join(tmp, "as_dir")?
         std.sys.Fs.create_dir(as_dir)?
-        let open_fail = invoke(["create", "x", "--json", "--db", as_dir])
+        let open_fail = invoke(["init", "--json", "--db", as_dir])
         assert open_fail.code == 1 && open_fail.stdout == ""
         assert open_fail.stderr.contains("\"kind\":\"storage\"")
-        assert open_fail.stderr.contains("\"cmd\":\"btd create\"")
+        assert open_fail.stderr.contains("\"cmd\":\"btd init\"")
     }
 }
 
@@ -352,6 +469,7 @@ test "human cells escape control characters and align Unicode display width" {
         defer std.test.TempDir.close_quiet(move tmp)
         std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
         let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
         std.sys.Clock.Test.advance(std.time.seconds(1_704_067_200))
         let control_title = "line1\nline2\tx\ry\\z"
         let created = invoke(["create", control_title, "--db", db.clone()])
@@ -373,6 +491,7 @@ test "repeated invocations reuse the database cleanly" {
         defer std.test.TempDir.close_quiet(move tmp)
         std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
         let db = std.test.TempDir.join(tmp, "reuse/todos.db")?
+        init_database(db)
         let first = invoke(["create", "first", "--db", db.clone()])
         assert first.code == 0 && first.stderr == ""
         let second = invoke(["create", "second", "--db", db.clone()])

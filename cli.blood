@@ -13,6 +13,9 @@ priv enum CategoryArg {
 /// The btd subcommands.
 @derive(cli.Command)
 priv enum Command {
+    /// Initialize the todo database.
+    @cli.Command(help: "Initialize the todo database.")
+    Init,
     /// Add a new todo.
     @cli.Command(help: "Add a new todo.")
     Create {
@@ -76,6 +79,13 @@ priv struct ErrorJson {
     message: str
 }
 
+/// A JSON initialization success object with the locked field order.
+@derive(std.Json)
+priv struct InitJson {
+    initialized: bool
+    path: str
+}
+
 /// Runs the btd command-line interface for `args` and returns the process exit code.
 pub fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
     let base_spec = cli.describe<Cli>("btd")
@@ -92,6 +102,10 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs,
     let command = parsed.cmd
     let result: Result<(), Failure> = try {
         match command {
+            .Init => {
+                let cmd_id = child_command(spec, "init")
+                .Ok(execute_init(db_option, json_mode, cmd_id, "btd init")?)
+            }
             .Create { title, description, category } => {
                 let cmd_id = child_command(spec, "create")
                 .Ok(execute_create(db_option, json_mode, cmd_id, "btd create", title, description, category)?)
@@ -240,6 +254,52 @@ priv fn open_database(path: str, cmd_path: str) -> bsqlite.Database needs { std.
     }
 }
 
+/// Opens an existing SQLite database at `path` without creating directories or files, failing with a storage error when it has not been initialized.
+priv fn open_initialized_database(path: str, cmd_path: str) -> bsqlite.Database needs { std.sys.Fs } fails { Failure } {
+    let exists = try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        error => fail Failure.Runtime {
+            kind: "io_error"
+            message: std.text.show(error)
+            cmd: cmd_path.clone()
+        }
+    }
+    if !exists {
+        fail Failure.Runtime {
+            kind: "storage"
+            message: "database not initialized; run btd init"
+            cmd: cmd_path.clone()
+        }
+    }
+    open_database(path, cmd_path)?
+}
+
+/// Executes `btd init`, creates missing parent directories, initializes the SQLite database, and writes the confirmation.
+priv fn execute_init(db: Option<str>, json_mode: bool, cmd: cli.CmdId, cmd_path: str) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let path = resolve_database(db, cmd, cmd_path)?
+    prepare_database(path, cmd_path)?
+    let db_handle = open_database(path, cmd_path)?
+    provide { todo.sqlite.TodoStore.Sqlite(move db_handle) } {
+        ()
+    }
+    let output = render_init_output(path, json_mode)
+    write_output(output, cmd_path)?
+}
+
+/// Renders the human or JSON confirmation for `btd init` at `path`.
+priv fn render_init_output(path: str, json_mode: bool) -> str {
+    if json_mode {
+        let encoded = std.json.encode(InitJson {
+            initialized: true
+            path: path.clone()
+        })
+        "$encoded\n"
+    } else {
+        "Initialized database at $path.\n"
+    }
+}
+
 /// Executes `btd create` from parsed values, persists one Todo, and writes its human table or JSON object.
 priv fn execute_create(
     db: Option<str>,
@@ -251,8 +311,7 @@ priv fn execute_create(
     category: Vec<CategoryArg>
 ) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Failure } {
     let path = resolve_database(db, cmd, cmd_path)?
-    prepare_database(path, cmd_path)?
-    let db_handle = open_database(path, cmd_path)?
+    let db_handle = open_initialized_database(path, cmd_path)?
     let input = todo.domain.NewTodo {
         title: title.clone()
         description: description.clone()
@@ -282,8 +341,7 @@ priv fn execute_get(
     id: i64
 ) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let path = resolve_database(db, cmd, cmd_path)?
-    prepare_database(path, cmd_path)?
-    let db_handle = open_database(path, cmd_path)?
+    let db_handle = open_initialized_database(path, cmd_path)?
     let todo_id = todo.domain.TodoId.from_i64(id)
     let result: Result<todo.domain.Todo, Failure> = provide { todo.sqlite.TodoStore.Sqlite(move db_handle) } {
         try {
