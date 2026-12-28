@@ -31,16 +31,31 @@ sqlite_tests.blood  todo.sqlite   adapter initialization, persistence, malformed
 service_tests.blood todo.service  end-to-end use cases over real SQLite and fixed clocks
 ```
 
-Dependency direction:
+Hexagonal architecture view:
 
 ```mermaid
 graph TD
-    service["todo.service"] --> domain["todo.domain"]
-    service --> store["todo.store (TodoStore)"]
-    adapter["todo.sqlite"] --> store
-    adapter --> bsqlite["pkg/bsqlite"]
-    adapter --> db["SQLite file"]
-    adapter -.-> domain
+    Core{{"todo.domain<br/>Core model, validation,<br/>TodoError"}}
+    Primary{{"todo.service<br/>Primary port:<br/>add, get, edit, delete,<br/>complete, undo, list"}}
+    Secondary{{"todo.store.TodoStore<br/>Secondary port:<br/>create, get, save, delete, list"}}
+    Adapter{{"todo.sqlite<br/>Adapter:<br/>open_file + TodoStore.Sqlite"}}
+    Bsqlite["pkg/bsqlite"]
+    Db[("SQLite file")]
+    Clock["std.sys.Clock"]
+    Fs["std.sys.Fs"]
+    Tests["blood test / service_tests.blood"]
+    Future["Future main.blood<br/>CLI / TUI / API"]
+
+    Tests --> Primary
+    Future -.-> Primary
+    Primary --> Core
+    Primary --> Secondary
+    Primary --> Clock
+    Secondary --> Adapter
+    Adapter --> Core
+    Adapter --> Bsqlite
+    Adapter --> Fs
+    Bsqlite --> Db
 ```
 
 - `todo.domain` has no SQLite, filesystem, HTTP, or UI dependencies. It defines `TodoId`, `Status`, `Category`, `Todo`, `NewTodo`, `EditTodo`, `DescriptionEdit`, `TodoFilter`, `TodoError`, and the pure validation helpers.
