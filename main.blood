@@ -1,0 +1,6 @@
+namespace todo.main
+
+/// Runs the btd command-line interface with the process arguments and returns its exit code.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+    todo.cli.run(std.os.args())
+}
