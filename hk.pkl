@@ -1,0 +1,22 @@
+amends "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
+
+local blood_steps = new Mapping<String, Step> {
+    ["blood-check"] {
+        check = "blood check"
+    }
+    ["blood-lint"] {
+        check = "blood lint"
+    }
+    ["blood-test"] {
+        check = "blood test"
+    }
+}
+
+hooks {
+    ["pre-commit"] {
+        steps = blood_steps
+    }
+    ["check"] {
+        steps = blood_steps
+    }
+}
