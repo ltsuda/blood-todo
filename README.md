@@ -33,10 +33,14 @@ service_tests.blood todo.service  end-to-end use cases over real SQLite and fixe
 
 Dependency direction:
 
-```text
-service  ->  TodoStore boundary  <-  SQLite adapter  ->  bsqlite / SQLite file
-   |
-   +->  domain types, validation, and TodoError
+```mermaid
+graph TD
+    service["todo.service"] --> domain["todo.domain"]
+    service --> store["todo.store (TodoStore)"]
+    adapter["todo.sqlite"] --> store
+    adapter --> bsqlite["pkg/bsqlite"]
+    adapter --> db["SQLite file"]
+    adapter -.-> domain
 ```
 
 - `todo.domain` has no SQLite, filesystem, HTTP, or UI dependencies. It defines `TodoId`, `Status`, `Category`, `Todo`, `NewTodo`, `EditTodo`, `DescriptionEdit`, `TodoFilter`, `TodoError`, and the pure validation helpers.
