@@ -79,6 +79,34 @@ priv enum Command {
         on: Option<CalendarDayArg>
         @cli.Command(value_name: "SORT", default: "latest", help: "Sort order.")
         sort: SortArg
+    },
+    /// Edit a todo.
+    @cli.Command(help: "Edit a todo.")
+    Edit {
+        @cli.Command(positional: true, allow_non_letter_hyphens: true, help: "Todo ID.")
+        id: i64
+        @cli.Command(short: "t", value_name: "TITLE", help: "Replacement title.")
+        title: Option<str>
+        @cli.Command(short: "d", value_name: "TEXT", conflicts: "clear_description", help: "Description text; blank clears it on edit.")
+        description: Option<str>
+        @cli.Command(help: "Clear the description.")
+        clear_description: bool
+        @cli.Command(short: "c", value_name: "CATEGORY", conflicts: "clear_categories", help: "Category; repeat to assign multiple.")
+        category: Vec<CategoryArg>
+        @cli.Command(help: "Clear all categories.")
+        clear_categories: bool
+    },
+    /// Mark a todo completed.
+    @cli.Command(help: "Mark a todo completed.")
+    Complete {
+        @cli.Command(positional: true, allow_non_letter_hyphens: true, help: "Todo ID.")
+        id: i64
+    },
+    /// Mark a todo open again.
+    @cli.Command(help: "Mark a todo open again.")
+    Undo {
+        @cli.Command(positional: true, allow_non_letter_hyphens: true, help: "Todo ID.")
+        id: i64
     }
 }
 
@@ -174,6 +202,18 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs,
             .List { filter, on, sort } => {
                 let cmd_id = child_command(spec, "list")
                 .Ok(execute_list(db_option, json_mode, cmd_id, "btd list", filter, on, sort)?)
+            }
+            .Edit { id, title, description, clear_description, category, clear_categories } => {
+                let cmd_id = child_command(spec, "edit")
+                .Ok(execute_edit(db_option, json_mode, cmd_id, "btd edit", id, title, description, clear_description, category, clear_categories)?)
+            }
+            .Complete { id } => {
+                let cmd_id = child_command(spec, "complete")
+                .Ok(execute_status_change(db_option, json_mode, cmd_id, "btd complete", id, true)?)
+            }
+            .Undo { id } => {
+                let cmd_id = child_command(spec, "undo")
+                .Ok(execute_status_change(db_option, json_mode, cmd_id, "btd undo", id, false)?)
             }
         }
     } catch {
@@ -452,6 +492,93 @@ priv fn execute_list(
         .Err(failure) => fail failure
     }
     let output = render_list_output(todos, json_mode)
+    write_output(output, cmd_path)?
+}
+
+/// Executes `btd edit` from parsed values, validates the change set, updates the Todo through core, and writes its human table or JSON object.
+priv fn execute_edit(
+    db: Option<str>,
+    json_mode: bool,
+    cmd: cli.CmdId,
+    cmd_path: str,
+    id: i64,
+    title: Option<str>,
+    description: Option<str>,
+    clear_description: bool,
+    category: Vec<CategoryArg>,
+    clear_categories: bool
+) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let path = resolve_database(db, cmd, cmd_path)?
+    if title is .None && description is .None && !clear_description && category.is_empty() && !clear_categories {
+        fail Failure.Usage {
+            cmd
+            message: "edit requires at least one of --title, --description, --clear-description, --category, or --clear-categories"
+        }
+    }
+    let description_edit: todo.domain.DescriptionEdit = if clear_description {
+        .Clear
+    } else if description is .Some(text) {
+        .Set(text.clone())
+    } else {
+        .Keep
+    }
+    let categories: Option<Vec<todo.domain.Category>> = if !category.is_empty() {
+        .Some(map_categories(category))
+    } else if clear_categories {
+        .Some([])
+    } else {
+        .None
+    }
+    let input = todo.domain.EditTodo {
+        title: title.clone()
+        description: description_edit
+        categories
+    }
+    let db_handle = open_initialized_database(path, cmd_path)?
+    let todo_id = todo.domain.TodoId.from_i64(id)
+    let result: Result<todo.domain.Todo, Failure> = provide { todo.sqlite.TodoStore.Sqlite(move db_handle) } {
+        try {
+            .Ok(todo.service.edit(todo_id, input)?)
+        } catch {
+            error => .Err(map_todo_error(error, cmd_path))
+        }
+    }
+    let updated = match result {
+        .Ok(value) => value,
+        .Err(failure) => fail failure
+    }
+    let output = render_todo_output(updated, json_mode)
+    write_output(output, cmd_path)?
+}
+
+/// Executes `btd complete` or `btd undo` for the parsed TodoId, transitions the Todo through core, and writes its human table or JSON object.
+priv fn execute_status_change(
+    db: Option<str>,
+    json_mode: bool,
+    cmd: cli.CmdId,
+    cmd_path: str,
+    id: i64,
+    complete: bool
+) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let path = resolve_database(db, cmd, cmd_path)?
+    let db_handle = open_initialized_database(path, cmd_path)?
+    let todo_id = todo.domain.TodoId.from_i64(id)
+    let result: Result<todo.domain.Todo, Failure> = provide { todo.sqlite.TodoStore.Sqlite(move db_handle) } {
+        try {
+            .Ok(if complete {
+                todo.service.complete(todo_id)?
+            } else {
+                todo.service.undo(todo_id)?
+            })
+        } catch {
+            error => .Err(map_todo_error(error, cmd_path))
+        }
+    }
+    let updated = match result {
+        .Ok(value) => value,
+        .Err(failure) => fail failure
+    }
+    let output = render_todo_output(updated, json_mode)
     write_output(output, cmd_path)?
 }
 
