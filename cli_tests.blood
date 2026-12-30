@@ -55,7 +55,7 @@ priv fn json_todo_ids(text: str) -> Vec<i64> fails { std.json.Bad } {
 
 /// The full root help page shared by `btd -h` and `btd --help`.
 priv fn root_help_text() -> str {
-    "Manage todos stored in a local SQLite database.\n\nUsage: btd [OPTIONS] <COMMAND>\n\nCommands:\n  init    Initialize the todo database.\n  create  Add a new todo.\n  get     Show one todo.\n  list    List todos.\n\nOptions:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n  -h, --help       Print help\n  -V, --version    Print version\n"
+    "Manage todos stored in a local SQLite database.\n\nUsage: btd [OPTIONS] <COMMAND>\n\nCommands:\n  init      Initialize the todo database.\n  create    Add a new todo.\n  get       Show one todo.\n  list      List todos.\n  edit      Edit a todo.\n  complete  Mark a todo completed.\n  undo      Mark a todo open again.\n\nOptions:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n  -h, --help       Print help\n  -V, --version    Print version\n"
 }
 
 /// The full init help page.
@@ -78,6 +78,21 @@ priv fn list_help_text() -> str {
     "List todos.\n\nUsage: btd list [OPTIONS]\n\nOptions:\n      --filter <SUBSTRING>  Case-insensitive title substring filter.\n      --on <YYYY-MM-DD>     Match todos created on this UTC date.\n      --sort <SORT>         Sort order. [default: latest] [possible values: latest, oldest, title]\n  -h, --help                Print help\n\nGlobal Options:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n"
 }
 
+/// The full edit help page.
+priv fn edit_help_text() -> str {
+    "Edit a todo.\n\nUsage: btd edit [OPTIONS] <ID>\n\nArguments:\n  <ID>  Todo ID.\n\nOptions:\n  -t, --title <TITLE>        Replacement title.\n  -d, --description <TEXT>   Description text; blank clears it on edit.\n      --clear-description    Clear the description.\n  -c, --category <CATEGORY>  Category; repeat to assign multiple. [possible values: work, personal,\n                             home, health, finance]\n      --clear-categories     Clear all categories.\n  -h, --help                 Print help\n\nGlobal Options:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n"
+}
+
+/// The full complete help page.
+priv fn complete_help_text() -> str {
+    "Mark a todo completed.\n\nUsage: btd complete <ID>\n\nArguments:\n  <ID>  Todo ID.\n\nOptions:\n  -h, --help  Print help\n\nGlobal Options:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n"
+}
+
+/// The full undo help page.
+priv fn undo_help_text() -> str {
+    "Mark a todo open again.\n\nUsage: btd undo <ID>\n\nArguments:\n  <ID>  Todo ID.\n\nOptions:\n  -h, --help  Print help\n\nGlobal Options:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n"
+}
+
 test "root help prints locked copy and has no database side effects" {
     provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
         let tmp = std.test.TempDir.with_prefix("btd-help")?
@@ -98,7 +113,7 @@ test "root help prints locked copy and has no database side effects" {
     }
 }
 
-test "subcommand help prints locked init, create, get, and list copy" {
+test "subcommand help prints locked init, create, get, list, edit, complete, and undo copy" {
     provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
         let tmp = std.test.TempDir.with_prefix("btd-subhelp")?
         defer std.test.TempDir.close_quiet(move tmp)
@@ -139,6 +154,33 @@ test "subcommand help prints locked init, create, get, and list copy" {
         let list_json = invoke(["--json", "list", "-h"])
         assert list_json.code == 0 && list_json.stderr == ""
         assert list_json.stdout == list_help_text()
+        let edit_long = invoke(["edit", "--help"])
+        assert edit_long.code == 0 && edit_long.stderr == ""
+        assert edit_long.stdout == edit_help_text()
+        let edit_short = invoke(["edit", "-h"])
+        assert edit_short.code == 0 && edit_short.stderr == ""
+        assert edit_short.stdout == edit_help_text()
+        let edit_json = invoke(["--json", "edit", "-h"])
+        assert edit_json.code == 0 && edit_json.stderr == ""
+        assert edit_json.stdout == edit_help_text()
+        let complete_long = invoke(["complete", "--help"])
+        assert complete_long.code == 0 && complete_long.stderr == ""
+        assert complete_long.stdout == complete_help_text()
+        let complete_short = invoke(["complete", "-h"])
+        assert complete_short.code == 0 && complete_short.stderr == ""
+        assert complete_short.stdout == complete_help_text()
+        let complete_json = invoke(["--json", "complete", "-h"])
+        assert complete_json.code == 0 && complete_json.stderr == ""
+        assert complete_json.stdout == complete_help_text()
+        let undo_long = invoke(["undo", "--help"])
+        assert undo_long.code == 0 && undo_long.stderr == ""
+        assert undo_long.stdout == undo_help_text()
+        let undo_short = invoke(["undo", "-h"])
+        assert undo_short.code == 0 && undo_short.stderr == ""
+        assert undo_short.stdout == undo_help_text()
+        let undo_json = invoke(["--json", "undo", "-h"])
+        assert undo_json.code == 0 && undo_json.stderr == ""
+        assert undo_json.stdout == undo_help_text()
         let local = std.test.TempDir.join(tmp, ".local")?
         assert !(std.sys.Fs.exists(local)?)
     }
@@ -588,6 +630,237 @@ test "list human output escapes control characters and aligns Unicode display wi
         assert listed.code == 0 && listed.stderr == ""
         let want = "ID  Status  Title               Categories  Description  Created\n2   open    日本                -           -            2024-01-01 00:00:00Z\n1   open    line1\\nline2\\tx\\ry  -           -            2024-01-01 00:00:00Z\n"
         assert listed.stdout == want
+    }
+}
+
+test "edit requires a change and rejects conflicting clear flags" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-edit-usage")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
+        let no_change = invoke(["edit", "1", "--db", db.clone()])
+        assert no_change.code == 2 && no_change.stdout == ""
+        assert no_change.stderr == "error: edit requires at least one of --title, --description, --clear-description, --category, or --clear-categories\n\nUsage: btd edit [OPTIONS] <ID>\n\nFor more information, try '--help'.\n"
+        let no_change_json = invoke(["--json", "edit", "1", "--db", db.clone()])
+        assert no_change_json.code == 2 && no_change_json.stdout == ""
+        assert no_change_json.stderr == "{\"kind\":\"custom\",\"cmd\":\"btd edit\",\"message\":\"edit requires at least one of --title, --description, --clear-description, --category, or --clear-categories\"}\n"
+        let conflict_description = invoke(["edit", "1", "-d", "", "--clear-description", "--db", db.clone()])
+        assert conflict_description.code == 2 && conflict_description.stdout == ""
+        assert conflict_description.stderr.contains("--description")
+        assert conflict_description.stderr.contains("--clear-description")
+        let conflict_categories = invoke(["edit", "1", "-c", "work", "--clear-categories", "--db", db])
+        assert conflict_categories.code == 2 && conflict_categories.stdout == ""
+        assert conflict_categories.stderr.contains("--category")
+        assert conflict_categories.stderr.contains("--clear-categories")
+    }
+}
+
+test "edit updates keep, set, clear, and replacement modes in human and JSON output" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-edit")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
+        std.sys.Clock.Test.advance(std.time.seconds(1_704_067_200))
+        let created = invoke(["create", "Buy milk", "-d", "Get 2%", "-c", "health", "-c", "home", "--db", db.clone()])
+        assert created.code == 0 && created.stderr == ""
+        let title_only = invoke(["edit", "1", "-t", "  Buy oat milk  ", "--db", db.clone()])
+        assert title_only.code == 0 && title_only.stderr == ""
+        let want_title = "ID  Status  Title         Categories    Description  Created\n1   open    Buy oat milk  home, health  Get 2%       2024-01-01 00:00:00Z\n"
+        assert title_only.stdout == want_title
+        let set_and_replace = invoke(["edit", "1", "-d", "  Oat 2%  ", "-c", "finance", "-c", "work", "--json", "--db", db.clone()])
+        assert set_and_replace.code == 0 && set_and_replace.stderr == ""
+        assert set_and_replace.stdout == "{\"id\":1,\"title\":\"Buy oat milk\",\"description\":\"Oat 2%\",\"status\":\"open\",\"categories\":[\"work\",\"finance\"],\"created_at\":\"2024-01-01T00:00:00Z\"}\n"
+        let clear_description = invoke(["edit", "1", "--clear-description", "--db", db.clone()])
+        assert clear_description.code == 0 && clear_description.stderr == ""
+        let want_cleared_description = "ID  Status  Title         Categories     Description  Created\n1   open    Buy oat milk  work, finance  -            2024-01-01 00:00:00Z\n"
+        assert clear_description.stdout == want_cleared_description
+        let set_description = invoke(["edit", "1", "-d", "temp", "--db", db.clone()])
+        assert set_description.code == 0 && set_description.stderr == ""
+        let clear_categories = invoke(["edit", "1", "--clear-categories", "--json", "--db", db.clone()])
+        assert clear_categories.code == 0 && clear_categories.stderr == ""
+        assert clear_categories.stdout == "{\"id\":1,\"title\":\"Buy oat milk\",\"description\":\"temp\",\"status\":\"open\",\"categories\":[],\"created_at\":\"2024-01-01T00:00:00Z\"}\n"
+        let blank_description = invoke(["edit", "1", "-d", "   ", "--db", db])
+        assert blank_description.code == 0 && blank_description.stderr == ""
+        let want_blank = "ID  Status  Title         Categories  Description  Created\n1   open    Buy oat milk  -           -            2024-01-01 00:00:00Z\n"
+        assert blank_description.stdout == want_blank
+    }
+}
+
+test "edit maps domain errors, malformed IDs, and invalid Categories to locked contracts" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-edit-errors")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
+        std.sys.Clock.Test.advance(std.time.seconds(1_704_067_200))
+        let created = invoke(["create", "orig", "-d", "desc", "--db", db.clone()])
+        assert created.code == 0 && created.stderr == ""
+        let blank_title = invoke(["edit", "1", "-t", "   ", "--db", db.clone()])
+        assert blank_title.code == 1 && blank_title.stdout == ""
+        assert blank_title.stderr == "error: title must not be empty\n"
+        let blank_title_json = invoke(["--json", "edit", "1", "-t", "   ", "--db", db.clone()])
+        assert blank_title_json.code == 1 && blank_title_json.stdout == ""
+        assert blank_title_json.stderr == "{\"kind\":\"empty_title\",\"cmd\":\"btd edit\",\"message\":\"title must not be empty\"}\n"
+        let duplicate = invoke(["edit", "1", "-c", "work", "-c", "work", "--db", db.clone()])
+        assert duplicate.code == 1 && duplicate.stdout == ""
+        assert duplicate.stderr == "error: category must not be repeated\n"
+        let duplicate_json = invoke(["--json", "edit", "1", "-c", "work", "-c", "work", "--db", db.clone()])
+        assert duplicate_json.code == 1 && duplicate_json.stdout == ""
+        assert duplicate_json.stderr == "{\"kind\":\"duplicate_category\",\"cmd\":\"btd edit\",\"message\":\"category must not be repeated\"}\n"
+        let missing = invoke(["edit", "99", "-t", "x", "--db", db.clone()])
+        assert missing.code == 1 && missing.stdout == ""
+        assert missing.stderr == "error: todo not found\n"
+        let missing_json = invoke(["--json", "edit", "99", "-t", "x", "--db", db.clone()])
+        assert missing_json.code == 1 && missing_json.stdout == ""
+        assert missing_json.stderr == "{\"kind\":\"not_found\",\"cmd\":\"btd edit\",\"message\":\"todo not found\"}\n"
+        let zero = invoke(["edit", "0", "-t", "x", "--db", db.clone()])
+        assert zero.code == 1 && zero.stdout == ""
+        assert zero.stderr == "error: todo not found\n"
+        let negative = invoke(["edit", "-1", "-t", "x", "--db", db.clone()])
+        assert negative.code == 1 && negative.stdout == ""
+        assert negative.stderr == "error: todo not found\n"
+        let malformed = invoke(["edit", "not-an-id", "-t", "x", "--db", db.clone()])
+        assert malformed.code == 2 && malformed.stdout == ""
+        assert malformed.stderr.starts_with("error: invalid value 'not-an-id' for '<ID>'")
+        let malformed_json = invoke(["--json", "edit", "not-an-id", "-t", "x", "--db", db.clone()])
+        assert malformed_json.code == 2 && malformed_json.stdout == ""
+        assert malformed_json.stderr.contains("\"kind\":\"invalid_value\"")
+        assert malformed_json.stderr.contains("\"cmd\":\"btd edit\"")
+        let overflow = invoke(["edit", "9223372036854775808", "-t", "x", "--db", db.clone()])
+        assert overflow.code == 2 && overflow.stdout == ""
+        assert overflow.stderr.starts_with("error: invalid value '9223372036854775808' for '<ID>'")
+        let bad_category = invoke(["--json", "edit", "1", "-c", "Work", "--db", db.clone()])
+        assert bad_category.code == 2 && bad_category.stdout == ""
+        assert bad_category.stderr.contains("\"kind\":\"invalid_value\"")
+        assert bad_category.stderr.contains("\"cmd\":\"btd edit\"")
+        let unchanged = invoke(["get", "1", "--json", "--db", db])
+        assert unchanged.code == 0 && unchanged.stderr == ""
+        assert unchanged.stdout == "{\"id\":1,\"title\":\"orig\",\"description\":\"desc\",\"status\":\"open\",\"categories\":[],\"created_at\":\"2024-01-01T00:00:00Z\"}\n"
+    }
+}
+
+test "edit validation failures and help have no database side effects" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-edit-no-side-effects")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let never = std.test.TempDir.join(tmp, "never/todos.db")?
+        let never_parent = std.test.TempDir.join(tmp, "never")?
+        let no_change = invoke(["edit", "1", "--db", never.clone()])
+        assert no_change.code == 2 && no_change.stdout == ""
+        assert no_change.stderr.starts_with("error: edit requires at least one of")
+        let bad_category = invoke(["edit", "1", "-c", "Bad", "--db", never.clone()])
+        assert bad_category.code == 2 && bad_category.stdout == ""
+        let conflict = invoke(["edit", "1", "-d", "x", "--clear-description", "--db", never.clone()])
+        assert conflict.code == 2 && conflict.stdout == ""
+        let conflict_json = invoke(["--json", "edit", "1", "-d", "x", "--clear-description", "--db", never.clone()])
+        assert conflict_json.code == 2 && conflict_json.stdout == ""
+        assert conflict_json.stderr.contains("\"kind\":\"conflict\"")
+        assert conflict_json.stderr.contains("\"cmd\":\"btd edit\"")
+        let missing_id = invoke(["edit", "--db", never.clone()])
+        assert missing_id.code == 2 && missing_id.stdout == ""
+        assert missing_id.stderr.contains("<ID>")
+        assert !(std.sys.Fs.exists(never_parent)?)
+        assert !(std.sys.Fs.exists(never)?)
+    }
+}
+
+test "complete and undo transition Status idempotently and preserve other fields" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-status")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
+        std.sys.Clock.Test.advance(std.time.seconds(1_704_067_200))
+        let created = invoke(["create", "Task", "-d", "Details", "-c", "home", "--db", db.clone()])
+        assert created.code == 0 && created.stderr == ""
+        let completed = invoke(["complete", "1", "--db", db.clone()])
+        assert completed.code == 0 && completed.stderr == ""
+        let want_completed = "ID  Status     Title  Categories  Description  Created\n1   completed  Task   home        Details      2024-01-01 00:00:00Z\n"
+        assert completed.stdout == want_completed
+        let completed_json = invoke(["complete", "1", "--json", "--db", db.clone()])
+        assert completed_json.code == 0 && completed_json.stderr == ""
+        assert completed_json.stdout == "{\"id\":1,\"title\":\"Task\",\"description\":\"Details\",\"status\":\"completed\",\"categories\":[\"home\"],\"created_at\":\"2024-01-01T00:00:00Z\"}\n"
+        let edit_completed = invoke(["edit", "1", "-t", "Task done", "--json", "--db", db.clone()])
+        assert edit_completed.code == 0 && edit_completed.stderr == ""
+        assert edit_completed.stdout == "{\"id\":1,\"title\":\"Task done\",\"description\":\"Details\",\"status\":\"completed\",\"categories\":[\"home\"],\"created_at\":\"2024-01-01T00:00:00Z\"}\n"
+        let completed_again = invoke(["complete", "1", "--db", db.clone()])
+        assert completed_again.code == 0 && completed_again.stderr == ""
+        assert completed_again.stdout == "ID  Status     Title      Categories  Description  Created\n1   completed  Task done  home        Details      2024-01-01 00:00:00Z\n"
+        let undone_json = invoke(["undo", "1", "--json", "--db", db.clone()])
+        assert undone_json.code == 0 && undone_json.stderr == ""
+        assert undone_json.stdout == "{\"id\":1,\"title\":\"Task done\",\"description\":\"Details\",\"status\":\"open\",\"categories\":[\"home\"],\"created_at\":\"2024-01-01T00:00:00Z\"}\n"
+        let undone_again = invoke(["undo", "1", "--db", db.clone()])
+        assert undone_again.code == 0 && undone_again.stderr == ""
+        assert undone_again.stdout == "ID  Status  Title      Categories  Description  Created\n1   open    Task done  home        Details      2024-01-01 00:00:00Z\n"
+        let undone_json_again = invoke(["undo", "1", "--json", "--db", db])
+        assert undone_json_again.code == 0 && undone_json_again.stderr == ""
+        assert undone_json_again.stdout == "{\"id\":1,\"title\":\"Task done\",\"description\":\"Details\",\"status\":\"open\",\"categories\":[\"home\"],\"created_at\":\"2024-01-01T00:00:00Z\"}\n"
+    }
+}
+
+test "complete and undo map missing IDs and storage errors to locked contracts" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-status-errors")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
+        let missing_complete = invoke(["complete", "99", "--db", db.clone()])
+        assert missing_complete.code == 1 && missing_complete.stdout == ""
+        assert missing_complete.stderr == "error: todo not found\n"
+        let missing_complete_json = invoke(["--json", "complete", "99", "--db", db.clone()])
+        assert missing_complete_json.code == 1 && missing_complete_json.stdout == ""
+        assert missing_complete_json.stderr == "{\"kind\":\"not_found\",\"cmd\":\"btd complete\",\"message\":\"todo not found\"}\n"
+        let missing_undo = invoke(["undo", "0", "--db", db.clone()])
+        assert missing_undo.code == 1 && missing_undo.stdout == ""
+        assert missing_undo.stderr == "error: todo not found\n"
+        let negative_undo = invoke(["--json", "undo", "-1", "--db", db.clone()])
+        assert negative_undo.code == 1 && negative_undo.stdout == ""
+        assert negative_undo.stderr == "{\"kind\":\"not_found\",\"cmd\":\"btd undo\",\"message\":\"todo not found\"}\n"
+        let malformed_complete = invoke(["--json", "complete", "abc", "--db", db.clone()])
+        assert malformed_complete.code == 2 && malformed_complete.stdout == ""
+        assert malformed_complete.stderr.contains("\"kind\":\"invalid_value\"")
+        assert malformed_complete.stderr.contains("\"cmd\":\"btd complete\"")
+        let malformed_undo = invoke(["undo", "abc", "--db", db])
+        assert malformed_undo.code == 2 && malformed_undo.stdout == ""
+        assert malformed_undo.stderr.starts_with("error: invalid value 'abc' for '<ID>'")
+        let fresh = std.test.TempDir.join(tmp, "fresh/todos.db")?
+        let fresh_parent = std.test.TempDir.join(tmp, "fresh")?
+        let uninitialized = invoke(["complete", "1", "--db", fresh.clone()])
+        assert uninitialized.code == 1 && uninitialized.stdout == ""
+        assert uninitialized.stderr == "error: database not initialized; run btd init\n"
+        let uninitialized_json = invoke(["--json", "undo", "1", "--db", fresh.clone()])
+        assert uninitialized_json.code == 1 && uninitialized_json.stdout == ""
+        assert uninitialized_json.stderr == "{\"kind\":\"storage\",\"cmd\":\"btd undo\",\"message\":\"database not initialized; run btd init\"}\n"
+        assert !(std.sys.Fs.exists(fresh_parent)?)
+        assert !(std.sys.Fs.exists(fresh)?)
+        let schema_db = std.test.TempDir.join(tmp, "schema/todos.db")?
+        std.sys.Fs.make_dir_all(std.path.parent(schema_db) ?? "")?
+        let raw = bsqlite.Database.open_rw(schema_db)?
+        let exec_result: Result<(), bsqlite.Error> = try {
+            let _ = raw.exec("PRAGMA user_version = 2")?
+            .Ok(())
+        } catch {
+            error => .Err(error)
+        }
+        bsqlite.Database.close(move raw)
+        match exec_result {
+            .Ok(()) => ()
+            .Err(error) => fail error
+        }
+        let schema_complete = invoke(["--json", "complete", "1", "--db", schema_db.clone()])
+        assert schema_complete.code == 1 && schema_complete.stdout == ""
+        assert schema_complete.stderr == "{\"kind\":\"storage\",\"cmd\":\"btd complete\",\"message\":\"unsupported schema version 2\"}\n"
+        let schema_undo = invoke(["undo", "1", "--db", schema_db])
+        assert schema_undo.code == 1 && schema_undo.stdout == ""
+        assert schema_undo.stderr == "error: unsupported schema version 2\n"
     }
 }
 
