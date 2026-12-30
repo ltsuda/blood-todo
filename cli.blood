@@ -10,12 +10,27 @@ priv enum CategoryArg {
     Finance
 }
 
-/// A parsed Sort choice mapped to the supported Todo list orderings.
-@derive(Copy, Eq, Show, cli.Value)
-priv enum SortArg {
-    Latest,
-    Oldest,
-    Title
+impl cli.Value for todo.domain.TodoSort {
+    fn kind() -> cli.Kind {
+        cli.Kind.One
+    }
+    fn read(move texts: Vec<str>) -> todo.domain.TodoSort fails { cli.ValueError } {
+        if texts.is_empty() {
+            fail cli.ValueError { text: "", expected: "one of: latest, oldest, title" }
+        }
+        let text = texts[texts.len() - 1]
+        match todo.domain.TodoSort.from_label(text) {
+            .Some(sort) => sort,
+            .None => fail cli.ValueError { text: text.clone(), expected: "one of: latest, oldest, title" }
+        }
+    }
+    fn choices() -> Vec<str> {
+        [
+            todo.domain.TodoSort.Latest.label(),
+            todo.domain.TodoSort.Oldest.label(),
+            todo.domain.TodoSort.Title.label(),
+        ]
+    }
 }
 
 /// A parsed UTC calendar day argument in `YYYY-MM-DD` form.
@@ -78,7 +93,7 @@ priv enum Command {
         @cli.Command(value_name: "YYYY-MM-DD", help: "Match todos created on this UTC date.")
         on: Option<CalendarDayArg>
         @cli.Command(value_name: "SORT", default: "latest", help: "Sort order.")
-        sort: SortArg
+        sort: todo.domain.TodoSort
     },
     /// Delete a todo.
     @cli.Command(help: "Delete a todo.")
@@ -288,15 +303,6 @@ priv fn map_categories(values: Vec<CategoryArg>) -> Vec<todo.domain.Category> {
     categories
 }
 
-/// Maps a CLI Sort choice to its domain TodoSort.
-priv fn map_sort(value: SortArg) -> todo.domain.TodoSort {
-    match value {
-        .Latest => .Latest
-        .Oldest => .Oldest
-        .Title => .Title
-    }
-}
-
 /// Maps a domain TodoError to its locked CLI failure kind and message.
 priv fn map_todo_error(error: todo.domain.TodoError, cmd_path: str) -> Failure {
     match error {
@@ -500,7 +506,7 @@ priv fn execute_list(
     cmd_path: str,
     filter: Option<str>,
     on: Option<CalendarDayArg>,
-    sort: SortArg
+    sort: todo.domain.TodoSort
 ) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     validate_db_option(db, cmd)?
     let path = resolve_database(db, cmd, cmd_path)?
@@ -511,7 +517,7 @@ priv fn execute_list(
             .Some(value) => .Some(value.day),
             .None => .None
         }
-        sort: map_sort(sort)
+        sort
     }
     let result: Result<Vec<todo.domain.Todo>, Failure> = provide { todo.sqlite.TodoStore.Sqlite(move db_handle) } {
         try {

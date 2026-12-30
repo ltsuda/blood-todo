@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   checks:
-    name: Core package checks
+    name: Package checks
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -41,3 +41,14 @@ jobs:
 
       - name: Test
         run: blood test
+
+      - name: Test VM domain tests
+        run: blood test --engine vm domain_tests.blood
+
+      - name: Build CLI
+        run: blood build todo.main -o btd
+
+      - name: Smoke-check CLI version
+        run: |
+          version="$(./btd --version)"
+          test "$version" = "btd 0.1.0"

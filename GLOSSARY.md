@@ -1,8 +1,12 @@
 # Todo domain
 
-Domain language for the Blood to-do app's core increment.
+Domain language for the Blood to-do app.
 
 ## Language
+
+**btd**:
+The local command-line interface built from `todo.main` that calls `todo.service` in-process over `TodoStore.Sqlite`.
+_Avoid_: todo server, remote client
 
 **Todo**:
 A tracked task with an identity, title, optional description, status, categories, and creation time.

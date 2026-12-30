@@ -13,6 +13,9 @@ local blood_steps = new Mapping<String, Step> {
     ["blood-vm-test"] {
         check = "blood test --engine vm domain_tests.blood"
     }
+    ["blood-build"] {
+        check = "blood build todo.main -o btd"
+    }
 }
 
 hooks {

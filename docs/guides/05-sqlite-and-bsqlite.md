@@ -1,6 +1,6 @@
 # 5. SQLite and bsqlite
 
-The adapter in [`sqlite.blood`](../../sqlite.blood) uses `pkg/bsqlite`, a pure-Blood SQLite implementation declared in `package.blood` with capabilities `[.Clock, .Fs, .Stdio]`. Tests use real temporary SQLite files.
+The adapter in [`sqlite.blood`](../../sqlite.blood) uses `pkg/bsqlite`, a pure-Blood SQLite implementation declared in `package.blood` with capabilities `[.Clock, .Fs, .Random, .Stdio]`. Tests use real temporary SQLite files.
 
 ## Schema
 
@@ -33,25 +33,29 @@ CREATE INDEX idx_todo_categories_todo ON todo_categories(todo_id);
 
 ## Opening and migrating
 
-`open_file(path)` is the adapter entry point. The caller supplies the path; the adapter does not choose a default location or create parent directories.
+`open_file(path)` initializes or opens a database for `btd init` and tests. `open_initialized_file(path)` opens a database for the other CLI commands and requires an existing version 1 schema. The caller supplies the path; the adapter does not choose a default location or create parent directories.
 
 ```blood
 pub fn open_file(path: str) -> bsqlite.Database
     needs { std.sys.Fs }
     fails { todo.domain.TodoError }
+
+pub fn open_initialized_file(path: str) -> bsqlite.Database
+    needs { std.sys.Fs }
+    fails { todo.domain.TodoError }
 ```
 
-Flow:
+Both share `open_database_at(path, initialize)`. `open_initialized_file` first checks that the file exists, then calls `open_database_at` with migrations disabled. Flow:
 
 1. `bsqlite.Database.open_rw(path)` opens or creates the file. Failures map to `TodoError.Storage`.
 2. `errdefer bsqlite.Database.close(move db)` closes the linear database if a later step fails.
 3. `PRAGMA foreign_keys = ON` enables foreign keys for the connection.
 4. `read_user_version` prepares `PRAGMA user_version`, reads it, finishes the linear statement, and checks the value.
-5. Version `0` runs `apply_v1` inside `transaction_immediate`, creating tables and indexes and setting `PRAGMA user_version = 1`.
+5. Version `0` runs `apply_v1` inside `transaction_immediate` when migrations are enabled, creating tables and indexes and setting `PRAGMA user_version = 1`. With migrations disabled it fails with `TodoError.Storage` (`database not initialized; run btd init`).
 6. Version `1` is a no-op, so reopening is idempotent.
 7. Negative versions or versions above `1` fail with `TodoError.Storage`.
 
-The returned `bsqlite.Database` is linear and owned by the caller, which passes it into `TodoStore.Sqlite(move db)`.
+A missing file or version 0 passed to `open_initialized_file` also fails with `TodoError.Storage` without creating a file or applying migrations. The returned `bsqlite.Database` is linear and owned by the caller, which passes it into `TodoStore.Sqlite(move db)`.
 
 ## Reading rows
 
@@ -92,4 +96,5 @@ The layer holds `Mutex<bsqlite.Database>` and runs each operation through `guard
 ## Where to read next
 
 - [Testing and verification](06-testing-and-verification.md)
+- [CLI and output](08-cli-and-output.md)
 - bsqlite package README in the locked package cache (`~/.cache/blood/pkgs/`)
