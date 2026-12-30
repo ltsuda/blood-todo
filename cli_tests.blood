@@ -55,7 +55,7 @@ priv fn json_todo_ids(text: str) -> Vec<i64> fails { std.json.Bad } {
 
 /// The full root help page shared by `btd -h` and `btd --help`.
 priv fn root_help_text() -> str {
-    "Manage todos stored in a local SQLite database.\n\nUsage: btd [OPTIONS] <COMMAND>\n\nCommands:\n  init      Initialize the todo database.\n  create    Add a new todo.\n  get       Show one todo.\n  list      List todos.\n  edit      Edit a todo.\n  complete  Mark a todo completed.\n  undo      Mark a todo open again.\n\nOptions:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n  -h, --help       Print help\n  -V, --version    Print version\n"
+    "Manage todos stored in a local SQLite database.\n\nUsage: btd [OPTIONS] <COMMAND>\n\nCommands:\n  init      Initialize the todo database.\n  create    Add a new todo.\n  get       Show one todo.\n  list      List todos.\n  delete    Delete a todo.\n  edit      Edit a todo.\n  complete  Mark a todo completed.\n  undo      Mark a todo open again.\n\nOptions:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n  -h, --help       Print help\n  -V, --version    Print version\n"
 }
 
 /// The full init help page.
@@ -76,6 +76,11 @@ priv fn get_help_text() -> str {
 /// The full list help page.
 priv fn list_help_text() -> str {
     "List todos.\n\nUsage: btd list [OPTIONS]\n\nOptions:\n      --filter <SUBSTRING>  Case-insensitive title substring filter.\n      --on <YYYY-MM-DD>     Match todos created on this UTC date.\n      --sort <SORT>         Sort order. [default: latest] [possible values: latest, oldest, title]\n  -h, --help                Print help\n\nGlobal Options:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n"
+}
+
+/// The full delete help page.
+priv fn delete_help_text() -> str {
+    "Delete a todo.\n\nUsage: btd delete [OPTIONS] <ID>\n\nArguments:\n  <ID>  Todo ID.\n\nOptions:\n  -y, --yes   Skip confirmation.\n  -h, --help  Print help\n\nGlobal Options:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n"
 }
 
 /// The full edit help page.
@@ -113,7 +118,7 @@ test "root help prints locked copy and has no database side effects" {
     }
 }
 
-test "subcommand help prints locked init, create, get, list, edit, complete, and undo copy" {
+test "subcommand help prints locked init, create, get, list, delete, edit, complete, and undo copy" {
     provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
         let tmp = std.test.TempDir.with_prefix("btd-subhelp")?
         defer std.test.TempDir.close_quiet(move tmp)
@@ -154,6 +159,15 @@ test "subcommand help prints locked init, create, get, list, edit, complete, and
         let list_json = invoke(["--json", "list", "-h"])
         assert list_json.code == 0 && list_json.stderr == ""
         assert list_json.stdout == list_help_text()
+        let delete_long = invoke(["delete", "--help"])
+        assert delete_long.code == 0 && delete_long.stderr == ""
+        assert delete_long.stdout == delete_help_text()
+        let delete_short = invoke(["delete", "-h"])
+        assert delete_short.code == 0 && delete_short.stderr == ""
+        assert delete_short.stdout == delete_help_text()
+        let delete_json = invoke(["--json", "delete", "-h"])
+        assert delete_json.code == 0 && delete_json.stderr == ""
+        assert delete_json.stdout == delete_help_text()
         let edit_long = invoke(["edit", "--help"])
         assert edit_long.code == 0 && edit_long.stderr == ""
         assert edit_long.stdout == edit_help_text()
@@ -910,6 +924,238 @@ test "complete and undo map missing TodoIds and storage errors to locked contrac
         assert empty_db_undo_json.stderr == "{\"kind\":\"custom\",\"cmd\":\"btd undo\",\"message\":\"--db path must not be empty\"}\n"
         assert !(std.sys.Fs.exists(never_parent)?)
         assert !(std.sys.Fs.exists(never)?)
+    }
+}
+
+test "delete refuses non-interactive stdin without yes and has no side effects" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-delete-non-tty")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let never = std.test.TempDir.join(tmp, "never/todos.db")?
+        let never_parent = std.test.TempDir.join(tmp, "never")?
+        std.sys.Stdio.Capture.set_tty(false)
+        let refused = invoke(["delete", "1", "--db", never.clone()])
+        assert refused.code == 2 && refused.stdout == ""
+        assert refused.stderr == "error: delete requires --yes when stdin is not a terminal\n\nUsage: btd delete [OPTIONS] <ID>\n\nFor more information, try '--help'.\n"
+        let refused_json = invoke(["--json", "delete", "1", "--db", never.clone()])
+        assert refused_json.code == 2 && refused_json.stdout == ""
+        assert refused_json.stderr == "{\"kind\":\"custom\",\"cmd\":\"btd delete\",\"message\":\"delete requires --yes when stdin is not a terminal\"}\n"
+        assert !(std.sys.Fs.exists(never_parent)?)
+        assert !(std.sys.Fs.exists(never)?)
+    }
+}
+
+test "delete with yes bypasses prompt and TTY checks in human and JSON modes" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-delete-yes")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
+        std.sys.Clock.Test.advance(std.time.seconds(1_704_067_200))
+        let first = invoke(["create", "First", "--db", db.clone()])
+        assert first.code == 0 && first.stderr == ""
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        let second = invoke(["create", "Second", "--db", db.clone()])
+        assert second.code == 0 && second.stderr == ""
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        let third = invoke(["create", "Third", "--db", db.clone()])
+        assert third.code == 0 && third.stderr == ""
+        std.sys.Stdio.Capture.set_tty(false)
+        let non_tty_yes = invoke(["delete", "1", "--yes", "--db", db.clone()])
+        assert non_tty_yes.code == 0 && non_tty_yes.stderr == ""
+        assert non_tty_yes.stdout == "Deleted todo 1.\n"
+        let deleted_first = invoke(["get", "1", "--db", db.clone()])
+        assert deleted_first.code == 1 && deleted_first.stdout == ""
+        assert deleted_first.stderr == "error: todo not found\n"
+        let still_second = invoke(["get", "2", "--db", db.clone()])
+        assert still_second.code == 0 && still_second.stderr == ""
+        assert still_second.stdout.contains("Second")
+        let non_tty_short = invoke(["delete", "2", "-y", "--json", "--db", db.clone()])
+        assert non_tty_short.code == 0 && non_tty_short.stderr == ""
+        assert non_tty_short.stdout == "{\"deleted\":true,\"id\":2}\n"
+        std.sys.Stdio.Capture.set_tty(true)
+        let tty_yes = invoke(["--json", "delete", "3", "--yes", "--db", db.clone()])
+        assert tty_yes.code == 0 && tty_yes.stderr == ""
+        assert tty_yes.stdout == "{\"deleted\":true,\"id\":3}\n"
+        let empty = invoke(["list", "--db", db])
+        assert empty.code == 0 && empty.stdout == "No todos found.\n"
+    }
+}
+
+test "delete interactive confirmation accepts trimmed ASCII-case-insensitive y and yes" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-delete-confirm")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
+        for title in ["One", "Two", "Three", "Four", "Five", "Six"] {
+            let created = invoke(["create", title.clone(), "--db", db.clone()])
+            assert created.code == 0 && created.stderr == ""
+        }
+        std.sys.Stdio.Capture.set_tty(true)
+        std.sys.Stdio.Capture.feed_text("y\n")
+        let lower = invoke(["delete", "1", "--db", db.clone()])
+        assert lower.code == 0 && lower.stdout == "Deleted todo 1.\n"
+        assert lower.stderr == "Delete todo 1? [y/N] "
+        std.sys.Stdio.Capture.feed_text(" YES \n")
+        let upper = invoke(["delete", "2", "--db", db.clone()])
+        assert upper.code == 0 && upper.stdout == "Deleted todo 2.\n"
+        assert upper.stderr == "Delete todo 2? [y/N] "
+        std.sys.Stdio.Capture.feed_text("yEs\r\n")
+        let mixed_crlf = invoke(["delete", "3", "--db", db.clone()])
+        assert mixed_crlf.code == 0 && mixed_crlf.stdout == "Deleted todo 3.\n"
+        assert mixed_crlf.stderr == "Delete todo 3? [y/N] "
+        std.sys.Stdio.Capture.feed_text("y")
+        let no_newline = invoke(["delete", "4", "--db", db.clone()])
+        assert no_newline.code == 0 && no_newline.stdout == "Deleted todo 4.\n"
+        assert no_newline.stderr == "Delete todo 4? [y/N] "
+        std.sys.Stdio.Capture.feed_text("  yes\t\n")
+        let json_confirm = invoke(["--json", "delete", "5", "--db", db.clone()])
+        assert json_confirm.code == 0 && json_confirm.stderr == "Delete todo 5? [y/N] "
+        assert json_confirm.stdout == "{\"deleted\":true,\"id\":5}\n"
+        std.sys.Stdio.Capture.feed_text("yes\nLEFTOVER")
+        let leftover = invoke(["delete", "6", "--db", db.clone()])
+        assert leftover.code == 0 && leftover.stdout == "Deleted todo 6.\n"
+        assert leftover.stderr == "Delete todo 6? [y/N] "
+        assert std.sys.Stdio.Capture.stdin_left() == 8u64
+        let empty = invoke(["list", "--db", db])
+        assert empty.code == 0 && empty.stdout == "No todos found.\n"
+    }
+}
+
+test "delete interactive cancellation removes nothing and prints locked output" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-delete-cancel")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
+        let created = invoke(["create", "Keep", "--db", db.clone()])
+        assert created.code == 0 && created.stderr == ""
+        let never = std.test.TempDir.join(tmp, "never/todos.db")?
+        let never_parent = std.test.TempDir.join(tmp, "never")?
+        std.sys.Stdio.Capture.set_tty(true)
+        std.sys.Stdio.Capture.feed_text("n\n")
+        let fresh_cancel = invoke(["delete", "1", "--db", never.clone()])
+        assert fresh_cancel.code == 1 && fresh_cancel.stdout == ""
+        assert fresh_cancel.stderr == "Delete todo 1? [y/N] Delete cancelled.\n"
+        std.sys.Stdio.Capture.feed_text("n\n")
+        let fresh_cancel_json = invoke(["--json", "delete", "1", "--db", never.clone()])
+        assert fresh_cancel_json.code == 1 && fresh_cancel_json.stdout == ""
+        assert fresh_cancel_json.stderr == "Delete todo 1? [y/N] {\"kind\":\"cancelled\",\"cmd\":\"btd delete\",\"message\":\"Delete cancelled.\"}\n"
+        assert !(std.sys.Fs.exists(never_parent)?)
+        assert !(std.sys.Fs.exists(never)?)
+        let answers: [str; 4] = ["n\n", "no\n", "\n", "yep\n"]
+        for answer in answers {
+            std.sys.Stdio.Capture.feed_text(answer)
+            let cancelled = invoke(["delete", "1", "--db", db.clone()])
+            assert cancelled.code == 1 && cancelled.stdout == ""
+            assert cancelled.stderr == "Delete todo 1? [y/N] Delete cancelled.\n"
+        }
+        assert std.sys.Stdio.Capture.stdin_left() == 0u64
+        let eof_cancel = invoke(["delete", "1", "--db", db.clone()])
+        assert eof_cancel.code == 1 && eof_cancel.stdout == ""
+        assert eof_cancel.stderr == "Delete todo 1? [y/N] Delete cancelled.\n"
+        std.sys.Stdio.Capture.feed_text("n\n")
+        let json_cancel = invoke(["--json", "delete", "1", "--db", db.clone()])
+        assert json_cancel.code == 1 && json_cancel.stdout == ""
+        assert json_cancel.stderr == "Delete todo 1? [y/N] {\"kind\":\"cancelled\",\"cmd\":\"btd delete\",\"message\":\"Delete cancelled.\"}\n"
+        let still_kept = invoke(["get", "1", "--db", db])
+        assert still_kept.code == 0 && still_kept.stderr == ""
+        assert still_kept.stdout.contains("Keep")
+    }
+}
+
+test "delete maps missing TodoIds, malformed TodoIds, and storage errors to locked contracts" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-delete-errors")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
+        let created = invoke(["create", "Target", "--db", db.clone()])
+        assert created.code == 0 && created.stderr == ""
+        let missing = invoke(["delete", "99", "--yes", "--db", db.clone()])
+        assert missing.code == 1 && missing.stdout == ""
+        assert missing.stderr == "error: todo not found\n"
+        let missing_json = invoke(["--json", "delete", "99", "--yes", "--db", db.clone()])
+        assert missing_json.code == 1 && missing_json.stdout == ""
+        assert missing_json.stderr == "{\"kind\":\"not_found\",\"cmd\":\"btd delete\",\"message\":\"todo not found\"}\n"
+        std.sys.Stdio.Capture.set_tty(true)
+        std.sys.Stdio.Capture.feed_text("y\n")
+        let missing_confirmed = invoke(["delete", "99", "--db", db.clone()])
+        assert missing_confirmed.code == 1 && missing_confirmed.stdout == ""
+        assert missing_confirmed.stderr == "Delete todo 99? [y/N] error: todo not found\n"
+        std.sys.Stdio.Capture.set_tty(false)
+        let zero = invoke(["delete", "0", "--yes", "--db", db.clone()])
+        assert zero.code == 1 && zero.stdout == ""
+        assert zero.stderr == "error: todo not found\n"
+        let negative_json = invoke(["--json", "delete", "-1", "--yes", "--db", db.clone()])
+        assert negative_json.code == 1 && negative_json.stdout == ""
+        assert negative_json.stderr == "{\"kind\":\"not_found\",\"cmd\":\"btd delete\",\"message\":\"todo not found\"}\n"
+        let malformed_json = invoke(["--json", "delete", "nope", "--yes", "--db", db.clone()])
+        assert malformed_json.code == 2 && malformed_json.stdout == ""
+        assert malformed_json.stderr.contains("\"kind\":\"invalid_value\"")
+        assert malformed_json.stderr.contains("\"cmd\":\"btd delete\"")
+        let overflow = invoke(["delete", "9223372036854775808", "--yes", "--db", db.clone()])
+        assert overflow.code == 2 && overflow.stdout == ""
+        assert overflow.stderr.starts_with("error: invalid value '9223372036854775808' for '<ID>'")
+        let empty_db = invoke(["delete", "1", "--yes", "--db", ""])
+        assert empty_db.code == 2 && empty_db.stdout == ""
+        assert empty_db.stderr == "error: --db path must not be empty\n\nUsage: btd delete [OPTIONS] <ID>\n\nFor more information, try '--help'.\n"
+        let empty_db_json = invoke(["--json", "delete", "1", "--yes", "--db", ""])
+        assert empty_db_json.code == 2 && empty_db_json.stdout == ""
+        assert empty_db_json.stderr == "{\"kind\":\"custom\",\"cmd\":\"btd delete\",\"message\":\"--db path must not be empty\"}\n"
+        let fresh = std.test.TempDir.join(tmp, "fresh/todos.db")?
+        let fresh_parent = std.test.TempDir.join(tmp, "fresh")?
+        let uninitialized = invoke(["delete", "1", "--yes", "--db", fresh.clone()])
+        assert uninitialized.code == 1 && uninitialized.stdout == ""
+        assert uninitialized.stderr == "error: database not initialized; run btd init\n"
+        let uninitialized_json = invoke(["--json", "delete", "1", "--yes", "--db", fresh.clone()])
+        assert uninitialized_json.code == 1 && uninitialized_json.stdout == ""
+        assert uninitialized_json.stderr == "{\"kind\":\"storage\",\"cmd\":\"btd delete\",\"message\":\"database not initialized; run btd init\"}\n"
+        assert !(std.sys.Fs.exists(fresh_parent)?)
+        assert !(std.sys.Fs.exists(fresh)?)
+        std.sys.Stdio.Capture.set_tty(true)
+        std.sys.Stdio.Capture.feed_text("y\n")
+        let confirmed_uninitialized = invoke(["delete", "1", "--db", fresh.clone()])
+        assert confirmed_uninitialized.code == 1 && confirmed_uninitialized.stdout == ""
+        assert confirmed_uninitialized.stderr == "Delete todo 1? [y/N] error: database not initialized; run btd init\n"
+        assert !(std.sys.Fs.exists(fresh_parent)?)
+        assert !(std.sys.Fs.exists(fresh)?)
+        let schema_db = std.test.TempDir.join(tmp, "schema/todos.db")?
+        std.sys.Fs.make_dir_all(std.path.parent(schema_db) ?? "")?
+        let raw = bsqlite.Database.open_rw(schema_db)?
+        let exec_result: Result<(), bsqlite.Error> = try {
+            let _ = raw.exec("PRAGMA user_version = 2")?
+            .Ok(())
+        } catch {
+            error => .Err(error)
+        }
+        bsqlite.Database.close(move raw)
+        match exec_result {
+            .Ok(()) => ()
+            .Err(error) => fail error
+        }
+        let schema_json = invoke(["--json", "delete", "1", "--yes", "--db", schema_db.clone()])
+        assert schema_json.code == 1 && schema_json.stdout == ""
+        assert schema_json.stderr == "{\"kind\":\"storage\",\"cmd\":\"btd delete\",\"message\":\"unsupported schema version 2\"}\n"
+        let schema_human = invoke(["delete", "1", "--yes", "--db", schema_db])
+        assert schema_human.code == 1 && schema_human.stdout == ""
+        assert schema_human.stderr == "error: unsupported schema version 2\n"
+        let never = std.test.TempDir.join(tmp, "never/todos.db")?
+        let never_parent = std.test.TempDir.join(tmp, "never")?
+        let missing_id = invoke(["delete", "--db", never.clone()])
+        assert missing_id.code == 2 && missing_id.stdout == ""
+        assert missing_id.stderr.contains("<ID>")
+        assert !(std.sys.Fs.exists(never_parent)?)
+        assert !(std.sys.Fs.exists(never)?)
+        let still_there = invoke(["get", "1", "--db", db])
+        assert still_there.code == 0 && still_there.stderr == ""
+        assert still_there.stdout.contains("Target")
     }
 }
 
