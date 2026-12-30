@@ -4,7 +4,7 @@ This guide collects the commands used to develop, verify, and ship the core pack
 
 ## Prerequisites
 
-- Blood `0.0.25` installed and available as `blood`.
+- Blood `0.0.27` installed and available as `blood`.
 - Clang 16+ and `lld` for native tests and builds. On Ubuntu 24.04:
 
   ```sh
@@ -28,7 +28,7 @@ Generated Blood state is ignored by `.gitignore`:
 .blood/
 ```
 
-With Blood `0.0.25`, default stores live in the user cache rather than a project-local `.blood/` directory, so the old project directory can safely be removed and is not committed.
+With Blood `0.0.27`, default stores live in the user cache rather than a project-local `.blood/` directory, so the old project directory can safely be removed and is not committed.
 
 ## Inner loop
 
@@ -69,7 +69,7 @@ Workflow properties:
 - Concurrency group per ref with `cancel-in-progress: true`, so superseded runs are cancelled.
 - `actions/checkout@v7` for repository checkout.
 - Installs Clang and `lld` with `apt-get`.
-- Uses the official `anomalyco/blood/.github/actions/setup-blood@v0.0.25` action, which reads the `toolchain` pin from `package.blood` and caches the toolchain and locked packages.
+- Uses the official `anomalyco/blood/.github/actions/setup-blood@v0.0.27` action, which reads the `toolchain` pin from `package.blood` and caches the toolchain and locked packages.
 - Runs `blood pkg fetch`, then separate `blood check`, `blood lint`, and `blood test` steps on the native engine.
 
 The CI workflow does not add a separate VM lane, macOS/Windows matrix, release job, or deployment step.
