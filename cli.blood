@@ -80,6 +80,14 @@ priv enum Command {
         @cli.Command(value_name: "SORT", default: "latest", help: "Sort order.")
         sort: SortArg
     },
+    /// Delete a todo.
+    @cli.Command(help: "Delete a todo.")
+    Delete {
+        @cli.Command(positional: true, allow_non_letter_hyphens: true, help: "Todo ID.")
+        id: i64
+        @cli.Command(short: "y", help: "Skip confirmation.")
+        yes: bool
+    },
     /// Edit a todo.
     @cli.Command(help: "Edit a todo.")
     Edit {
@@ -128,10 +136,14 @@ priv enum Failure {
         cmd: cli.CmdId
         message: str
     }
-    /// A domain, storage, cancellation, or runtime I/O failure.
+    /// A domain, storage, or runtime I/O failure.
     Runtime {
         kind: str
         message: str
+        cmd: str
+    }
+    /// A delete confirmation cancelled by the user.
+    Cancelled {
         cmd: str
     }
 }
@@ -171,6 +183,13 @@ priv struct InitJson {
     path: str
 }
 
+/// A JSON deletion success object with the locked field order.
+@derive(std.Json, Copy)
+priv struct DeletedJson {
+    deleted: bool
+    id: i64
+}
+
 /// Runs the btd command-line interface for `args` and returns the process exit code.
 pub fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
     let base_spec = cli.describe<Cli>("btd")
@@ -202,6 +221,10 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs,
             .List { filter, on, sort } => {
                 let cmd_id = child_command(spec, "list")
                 .Ok(execute_list(db_option, json_mode, cmd_id, "btd list", filter, on, sort)?)
+            }
+            .Delete { id, yes } => {
+                let cmd_id = child_command(spec, "delete")
+                .Ok(execute_delete(db_option, json_mode, cmd_id, "btd delete", id, yes)?)
             }
             .Edit { id, title, description, clear_description, category, clear_categories } => {
                 let cmd_id = child_command(spec, "edit")
@@ -502,6 +525,110 @@ priv fn execute_list(
     write_output(output, cmd_path)?
 }
 
+/// Writes the delete confirmation prompt `text` to standard error without a trailing newline, mapping write failures to a runtime I/O failure for `cmd_path`.
+priv fn write_prompt(text: str, cmd_path: str) -> () needs { std.sys.Stdio } fails { Failure } {
+    try {
+        std.sys.Stdio.write_err_bytes(std.bytes.of_str(text))?
+    } catch {
+        error => fail io_failure(error, cmd_path)
+    }
+}
+
+/// Reads one line from standard input through Stdio, returning the text before the line break or an empty string at end of input; fails with a runtime I/O failure for `cmd_path` when reading fails.
+priv fn read_confirmation_line(cmd_path: str) -> str needs { std.sys.Stdio } fails { Failure } {
+    let bytes: Vec<u8> = []
+    loop {
+        let chunk = std.bytes.Bytes.new()
+        let got = try {
+            std.sys.Stdio.read_in_max(mut chunk, 1u64)?
+        } catch {
+            error => fail io_failure(error, cmd_path)
+        }
+        if got == 0u64 {
+            break
+        }
+        let view: [u8] = std.bytes.Bytes.view_of(chunk)
+        if view.len() == 0u64 {
+            break
+        }
+        let byte = view[0]
+        if byte == 10u8 {
+            break
+        }
+        bytes.push(byte)
+    }
+    let converted: Result<str, std.Malformed> = try {
+        .Ok(std.bytes.to_str(bytes)?)
+    } catch {
+        error => .Err(error)
+    }
+    match converted {
+        .Ok(text) => text,
+        .Err(_) => "",
+    }
+}
+
+/// Returns whether the trimmed confirmation `line` is ASCII-case-insensitive `y` or `yes`.
+priv fn confirms_delete(line: str) -> bool {
+    let trimmed = line.trim()
+    std.text.eq_ignore_ascii_case(trimmed, "y") || std.text.eq_ignore_ascii_case(trimmed, "yes")
+}
+
+/// Executes `btd delete` for the parsed TodoId, enforcing confirmation unless `yes` is true, deletes the Todo through core, and writes the locked success output.
+priv fn execute_delete(
+    db: Option<str>,
+    json_mode: bool,
+    cmd: cli.CmdId,
+    cmd_path: str,
+    id: i64,
+    yes: bool
+) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    validate_db_option(db, cmd)?
+    if !yes && !std.sys.Stdio.is_tty(0) {
+        fail Failure.Usage {
+            cmd
+            message: "delete requires --yes when stdin is not a terminal"
+        }
+    }
+    let path = resolve_database(db, cmd, cmd_path)?
+    if !yes {
+        write_prompt("Delete todo ${std.text.show(id)}? [y/N] ", cmd_path)?
+        let line = read_confirmation_line(cmd_path)?
+        if !confirms_delete(line) {
+            fail Failure.Cancelled { cmd: cmd_path.clone() }
+        }
+    }
+    let db_handle = open_initialized_database(path, cmd_path)?
+    let todo_id = todo.domain.TodoId.from_i64(id)
+    let result: Result<(), Failure> = provide { todo.sqlite.TodoStore.Sqlite(move db_handle) } {
+        try {
+            todo.service.delete(todo_id)?
+            .Ok(())
+        } catch {
+            error => .Err(map_todo_error(error, cmd_path))
+        }
+    }
+    match result {
+        .Ok(()) => ()
+        .Err(failure) => fail failure
+    }
+    let output = render_delete_output(id, json_mode)
+    write_output(output, cmd_path)?
+}
+
+/// Renders the human or JSON success output for deleting Todo `id`.
+priv fn render_delete_output(id: i64, json_mode: bool) -> str {
+    if json_mode {
+        let encoded = std.json.encode(DeletedJson {
+            deleted: true
+            id
+        })
+        "$encoded\n"
+    } else {
+        "Deleted todo ${std.text.show(id)}.\n"
+    }
+}
+
 /// Executes `btd edit` from parsed values, validates the change set, updates the Todo through core, and writes its human table or JSON object.
 priv fn execute_edit(
     db: Option<str>,
@@ -617,6 +744,19 @@ priv fn report_failure(spec: cli.Spec, json_mode: bool, failure: Failure) -> u8 
                 std.sys.Stdio.eprintln(std.json.encode(error))
             } else {
                 std.sys.Stdio.eprintln("error: $message")
+            }
+            1u8
+        }
+        .Cancelled { cmd } => {
+            if json_mode {
+                let error = ErrorJson {
+                    kind: "cancelled"
+                    cmd: cmd.clone()
+                    message: "Delete cancelled."
+                }
+                std.sys.Stdio.eprintln(std.json.encode(error))
+            } else {
+                std.sys.Stdio.eprintln("Delete cancelled.")
             }
             1u8
         }
