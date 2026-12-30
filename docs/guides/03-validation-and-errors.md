@@ -118,7 +118,12 @@ assert result
 
 The same pattern covers `EmptyTitle`, `DuplicateCategory`, `InvalidDate`, and `Storage` in the test suites. Unexpected failures are never swallowed.
 
+## CLI error boundaries
+
+`todo.cli` keeps core failures as `TodoError` and maps them to locked exit codes and messages. CLI usage refusals, such as invalid identifiers, invalid Categories, invalid dates, flag conflicts, and non-TTY delete without `--yes`, exit `2`. Domain failures (`EmptyTitle`, `DuplicateCategory`, `InvalidDate`, `NotFound`), storage failures, runtime I/O failures, and delete cancellation exit `1`. Human errors write to stderr; `--json` writes one compact error object to stderr. See [CLI and output](08-cli-and-output.md).
+
 ## Where to read next
 
 - Blood effects and failures guide: `blood guide effects`
 - [Effects, services, and layers](04-effects-services-and-layers.md)
+- [CLI and output](08-cli-and-output.md)

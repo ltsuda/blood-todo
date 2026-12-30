@@ -4,14 +4,16 @@ This repository includes agent skill files copied or adapted from:
 
 - [mattpocock/skills](https://github.com/mattpocock/skills) — MIT License, Copyright (c) 2026 Matt Pocock
 - [anomalyco/blood](https://github.com/anomalyco/blood) — MIT License, Copyright (c) 2026 Anomaly
+- [conorbronsdon/avoid-ai-writing](https://github.com/conorbronsdon/avoid-ai-writing) — MIT License, Copyright (c) 2026 Conor Bronsdon
 
-Both are licensed under the MIT License:
+All are licensed under the MIT License:
 
 ```text
 MIT License
 
 Copyright (c) 2026 Matt Pocock
 Copyright (c) 2026 Anomaly
+Copyright (c) 2026 Conor Bronsdon
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

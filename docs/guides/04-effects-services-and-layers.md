@@ -105,6 +105,24 @@ provide { std.sys.Clock.Test, todo.sqlite.TodoStore.Sqlite(move db) } {
 
 `todo.service.complete` and `undo` reuse `TodoStore.get` and `TodoStore.save` through a private `set_status` helper. They do not add special storage operations, keeping the contract minimal.
 
+## Wiring the CLI
+
+`todo.main` declares Clock, Env, Fs, and Stdio and calls `todo.cli.run(std.os.args())`. Inside `todo.cli`, executable commands resolve the database path through the Env layer, open an existing initialized database through `todo.sqlite.open_initialized_file`, and run the service call inside a `TodoStore.Sqlite` layer:
+
+```blood
+let result: Result<todo.domain.Todo, Failure> = provide {
+    todo.sqlite.TodoStore.Sqlite(move db_handle)
+} {
+    try {
+        .Ok(todo.service.get(todo_id)?)
+    } catch {
+        error => .Err(map_todo_error(error, cmd_path))
+    }
+}
+```
+
+The CLI closes the linear database through the layer's cleanup on success and failure. `btd init` is the only command that creates parent directories and calls `todo.sqlite.open_file` to apply the schema. The CLI keeps output formatting and exit-code mapping at this boundary so `todo.service` and `todo.domain` never depend on CLI concepts.
+
 ## Why this design helps
 
 - Service code reads like application behavior rather than SQL.
@@ -118,3 +136,4 @@ See `blood guide effects` and `blood guide concurrency` for more on Blood servic
 
 - [SQLite and bsqlite](05-sqlite-and-bsqlite.md)
 - [Testing and verification](06-testing-and-verification.md)
+- [CLI and output](08-cli-and-output.md)
