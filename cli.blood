@@ -18,17 +18,17 @@ priv enum SortArg {
     Title
 }
 
-/// A strict UTC calendar date argument in `YYYY-MM-DD` form.
+/// A parsed UTC calendar day argument in `YYYY-MM-DD` form.
 @derive(Copy, Eq, Show)
-priv struct DateArg {
-    date: std.time.Date
+priv struct CalendarDayArg {
+    day: std.time.Date
 }
 
-impl cli.Value for todo.cli.DateArg {
+impl cli.Value for todo.cli.CalendarDayArg {
     fn kind() -> cli.Kind {
         cli.Kind.One
     }
-    fn read(move texts: Vec<str>) -> todo.cli.DateArg fails { cli.ValueError } {
+    fn read(move texts: Vec<str>) -> todo.cli.CalendarDayArg fails { cli.ValueError } {
         if texts.is_empty() {
             fail cli.ValueError { text: "", expected: "a date in YYYY-MM-DD form" }
         }
@@ -39,7 +39,7 @@ impl cli.Value for todo.cli.DateArg {
             error => .Err(error)
         }
         match parsed {
-            .Ok(date) => todo.cli.DateArg { date }
+            .Ok(day) => todo.cli.CalendarDayArg { day }
             .Err(_) => fail cli.ValueError { text: text.clone(), expected: "a date in YYYY-MM-DD form" }
         }
     }
@@ -76,7 +76,7 @@ priv enum Command {
         @cli.Command(value_name: "SUBSTRING", help: "Case-insensitive title substring filter.")
         filter: Option<str>
         @cli.Command(value_name: "YYYY-MM-DD", help: "Match todos created on this UTC date.")
-        on: Option<DateArg>
+        on: Option<CalendarDayArg>
         @cli.Command(value_name: "SORT", default: "latest", help: "Sort order.")
         sort: SortArg
     }
@@ -105,6 +105,15 @@ priv enum Failure {
         kind: str
         message: str
         cmd: str
+    }
+}
+
+/// Builds the locked runtime I/O failure for `error` on `cmd_path`.
+priv fn io_failure(error: std.sys.IoError, cmd_path: str) -> Failure {
+    Failure.Runtime {
+        kind: "io_error"
+        message: std.text.show(error)
+        cmd: cmd_path.clone()
     }
 }
 
@@ -292,11 +301,7 @@ priv fn prepare_database(path: str, cmd_path: str) -> () needs { std.sys.Fs } fa
         try {
             std.sys.Fs.make_dir_all(parent)?
         } catch {
-            error => fail Failure.Runtime {
-                kind: "io_error"
-                message: std.text.show(error)
-                cmd: cmd_path.clone()
-            }
+            error => fail io_failure(error, cmd_path)
         }
     }
 }
@@ -415,14 +420,14 @@ priv fn execute_get(
     write_output(output, cmd_path)?
 }
 
-/// Executes `btd list` for the parsed filter, UTC date, and sort, loads matching Todos, and writes the human table or JSON array.
+/// Executes `btd list` for the parsed filter, UTC calendar day, and sort, loads matching Todos, and writes the human table or JSON array.
 priv fn execute_list(
     db: Option<str>,
     json_mode: bool,
     cmd: cli.CmdId,
     cmd_path: str,
     filter: Option<str>,
-    on: Option<DateArg>,
+    on: Option<CalendarDayArg>,
     sort: SortArg
 ) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let path = resolve_database(db, cmd, cmd_path)?
@@ -430,7 +435,7 @@ priv fn execute_list(
     let todo_filter = todo.domain.TodoFilter {
         title_contains: filter.clone()
         created_on: match on {
-            .Some(value) => .Some(value.date),
+            .Some(value) => .Some(value.day),
             .None => .None
         }
         sort: map_sort(sort)
@@ -455,11 +460,7 @@ priv fn write_output(text: str, cmd_path: str) -> () needs { std.sys.Stdio } fai
     try {
         std.sys.Stdio.write_out(std.bytes.of_str(text))?
     } catch {
-        error => fail Failure.Runtime {
-            kind: "io_error"
-            message: std.text.show(error)
-            cmd: cmd_path.clone()
-        }
+        error => fail io_failure(error, cmd_path)
     }
 }
 

@@ -37,15 +37,15 @@ priv fn init_database(db: str) needs {
     assert result.code == 0 && result.stderr == ""
 }
 
-/// The Todo ID projection used by CLI tests to assert JSON list order.
+/// The TodoId projection used by CLI tests to assert JSON list order.
 @derive(std.Json, Copy)
-priv struct IdOnly {
+priv struct TodoIdProjection {
     id: i64
 }
 
 /// Returns the ordered TodoId integers from the compact JSON Todo array in `text`.
-priv fn json_ids(text: str) -> Vec<i64> fails { std.json.Bad } {
-    let items: Vec<IdOnly> = std.json.decode<Vec<IdOnly>>(text)?
+priv fn json_todo_ids(text: str) -> Vec<i64> fails { std.json.Bad } {
+    let items: Vec<TodoIdProjection> = std.json.decode<Vec<TodoIdProjection>>(text)?
     let ids: Vec<i64> = []
     for item in items {
         ids.push(item.id)
@@ -350,16 +350,20 @@ test "list sorts by latest, oldest, and title with tie-breakers and Unicode orde
         assert sixth.code == 0 && sixth.stderr == ""
         let default_list = invoke(["list", "--json", "--db", db.clone()])
         assert default_list.code == 0 && default_list.stderr == ""
-        assert json_ids(default_list.stdout)? == [6, 5, 4, 3, 2, 1]
+        assert json_todo_ids(default_list.stdout)? == [6, 5, 4, 3, 2, 1]
         let latest = invoke(["list", "--sort", "latest", "--json", "--db", db.clone()])
         assert latest.code == 0 && latest.stderr == ""
         assert latest.stdout == default_list.stdout
         let oldest = invoke(["list", "--sort", "oldest", "--json", "--db", db.clone()])
         assert oldest.code == 0 && oldest.stderr == ""
-        assert json_ids(oldest.stdout)? == [1, 2, 3, 4, 5, 6]
-        let title = invoke(["list", "--sort", "title", "--json", "--db", db])
+        assert json_todo_ids(oldest.stdout)? == [1, 2, 3, 4, 5, 6]
+        let title = invoke(["list", "--sort", "title", "--json", "--db", db.clone()])
         assert title.code == 0 && title.stderr == ""
-        assert json_ids(title.stdout)? == [3, 1, 2, 6, 5, 4]
+        assert json_todo_ids(title.stdout)? == [3, 1, 2, 6, 5, 4]
+        let title_human = invoke(["list", "--sort", "title", "--db", db])
+        assert title_human.code == 0 && title_human.stderr == ""
+        let want_title = "ID  Status  Title   Categories  Description  Created\n3   open    apple   -           -            2024-01-01 00:01:00Z\n1   open    Apple   -           -            2024-01-01 00:00:00Z\n2   open    banana  -           -            2024-01-01 00:00:00Z\n6   open    Zebra   -           -            2024-01-01 00:02:00Z\n5   open    äpfel   -           -            2024-01-01 00:02:00Z\n4   open    Äpfel   -           -            2024-01-01 00:02:00Z\n"
+        assert title_human.stdout == want_title
     }
 }
 
@@ -387,13 +391,13 @@ test "list combines Title substring and UTC creation-day filters with AND semant
         assert late_apple.code == 0 && late_apple.stderr == ""
         let filter_report = invoke(["list", "--filter", "report", "--json", "--db", db.clone()])
         assert filter_report.code == 0 && filter_report.stderr == ""
-        assert json_ids(filter_report.stdout)? == [4, 2, 1]
+        assert json_todo_ids(filter_report.stdout)? == [4, 2, 1]
         let filter_upper = invoke(["list", "--filter", "REPORT", "--json", "--db", db.clone()])
         assert filter_upper.code == 0 && filter_upper.stderr == ""
         assert filter_upper.stdout == filter_report.stdout
         let filter_all = invoke(["list", "--filter", "", "--json", "--db", db.clone()])
         assert filter_all.code == 0 && filter_all.stderr == ""
-        assert json_ids(filter_all.stdout)? == [5, 4, 3, 2, 1]
+        assert json_todo_ids(filter_all.stdout)? == [5, 4, 3, 2, 1]
         let filter_spaces = invoke(["list", "--filter", "  report  ", "--db", db.clone()])
         assert filter_spaces.code == 0 && filter_spaces.stderr == ""
         assert filter_spaces.stdout == "No todos found.\n"
@@ -402,28 +406,32 @@ test "list combines Title substring and UTC creation-day filters with AND semant
         assert filter_spaces_json.stdout == "[]\n"
         let on_first = invoke(["list", "--on", "2024-01-01", "--json", "--db", db.clone()])
         assert on_first.code == 0 && on_first.stderr == ""
-        assert json_ids(on_first.stdout)? == [1]
+        assert json_todo_ids(on_first.stdout)? == [1]
         let on_day = invoke(["list", "--on", "2024-01-02", "--json", "--db", db.clone()])
         assert on_day.code == 0 && on_day.stderr == ""
-        assert json_ids(on_day.stdout)? == [5, 4, 3, 2]
+        assert json_todo_ids(on_day.stdout)? == [5, 4, 3, 2]
         let latest_late = invoke(["list", "--on", "2024-01-02", "--filter", "late", "--sort", "latest", "--json", "--db", db.clone()])
         assert latest_late.code == 0 && latest_late.stderr == ""
-        assert json_ids(latest_late.stdout)? == [5, 4, 3]
+        assert json_todo_ids(latest_late.stdout)? == [5, 4, 3]
         let oldest_late = invoke(["list", "--on", "2024-01-02", "--filter", "late", "--sort", "oldest", "--json", "--db", db.clone()])
         assert oldest_late.code == 0 && oldest_late.stderr == ""
-        assert json_ids(oldest_late.stdout)? == [3, 4, 5]
+        assert json_todo_ids(oldest_late.stdout)? == [3, 4, 5]
+        let oldest_late_human = invoke(["list", "--on", "2024-01-02", "--filter", "late", "--sort", "oldest", "--db", db.clone()])
+        assert oldest_late_human.code == 0 && oldest_late_human.stderr == ""
+        let want_late_human = "ID  Status  Title        Categories  Description  Created\n3   open    Other late   -           -            2024-01-02 12:00:00Z\n4   open    Report late  -           -            2024-01-02 12:01:00Z\n5   open    apple late   -           -            2024-01-02 12:02:00Z\n"
+        assert oldest_late_human.stdout == want_late_human
         let title_late = invoke(["list", "--on", "2024-01-02", "--filter", "late", "--sort", "title", "--json", "--db", db.clone()])
         assert title_late.code == 0 && title_late.stderr == ""
-        assert json_ids(title_late.stdout)? == [5, 3, 4]
+        assert json_todo_ids(title_late.stdout)? == [5, 3, 4]
         let latest_report = invoke(["list", "--on", "2024-01-02", "--filter", "report", "--sort", "latest", "--json", "--db", db.clone()])
         assert latest_report.code == 0 && latest_report.stderr == ""
-        assert json_ids(latest_report.stdout)? == [4, 2]
+        assert json_todo_ids(latest_report.stdout)? == [4, 2]
         let oldest_report = invoke(["list", "--on", "2024-01-02", "--filter", "report", "--sort", "oldest", "--json", "--db", db.clone()])
         assert oldest_report.code == 0 && oldest_report.stderr == ""
-        assert json_ids(oldest_report.stdout)? == [2, 4]
+        assert json_todo_ids(oldest_report.stdout)? == [2, 4]
         let title_report = invoke(["list", "--on", "2024-01-02", "--filter", "report", "--sort", "title", "--json", "--db", db])
         assert title_report.code == 0 && title_report.stderr == ""
-        assert json_ids(title_report.stdout)? == [2, 4]
+        assert json_todo_ids(title_report.stdout)? == [2, 4]
     }
 }
 
@@ -465,6 +473,12 @@ test "list rejects invalid sort and date values and missing option values withou
         let missing_filter = invoke(["list", "--filter"])
         assert missing_filter.code == 2 && missing_filter.stdout == ""
         assert missing_filter.stderr.starts_with("error: a value is required for '--filter <SUBSTRING>'")
+        let missing_on = invoke(["list", "--on"])
+        assert missing_on.code == 2 && missing_on.stdout == ""
+        assert missing_on.stderr.starts_with("error: a value is required for '--on <YYYY-MM-DD>'")
+        let missing_sort = invoke(["list", "--sort"])
+        assert missing_sort.code == 2 && missing_sort.stdout == ""
+        assert missing_sort.stderr.starts_with("error: a value is required for '--sort <SORT>'")
         let duplicate_filter = invoke(["list", "--filter", "a", "--filter", "b", "--db", never.clone()])
         assert duplicate_filter.code == 2 && duplicate_filter.stdout == ""
         assert duplicate_filter.stderr.starts_with("error: the argument '--filter <SUBSTRING>' cannot be used multiple times")
@@ -474,6 +488,15 @@ test "list rejects invalid sort and date values and missing option values withou
         let duplicate_sort = invoke(["list", "--sort", "latest", "--sort", "oldest", "--db", never.clone()])
         assert duplicate_sort.code == 2 && duplicate_sort.stdout == ""
         assert duplicate_sort.stderr.starts_with("error: the argument '--sort <SORT>' cannot be used multiple times")
+        let empty_db = invoke(["list", "--db", ""])
+        assert empty_db.code == 2 && empty_db.stdout == ""
+        assert empty_db.stderr == "error: --db path must not be empty\n\nUsage: btd list [OPTIONS]\n\nFor more information, try '--help'.\n"
+        let empty_db_json = invoke(["--json", "list", "--db", ""])
+        assert empty_db_json.code == 2 && empty_db_json.stdout == ""
+        assert empty_db_json.stderr == "{\"kind\":\"custom\",\"cmd\":\"btd list\",\"message\":\"--db path must not be empty\"}\n"
+        let after_separator = invoke(["list", "--db", never.clone(), "--", "--json"])
+        assert after_separator.code == 2 && after_separator.stdout == ""
+        assert after_separator.stderr.starts_with("error: unexpected argument '--json' found")
         assert !(std.sys.Fs.exists(never_parent)?)
         assert !(std.sys.Fs.exists(never)?)
     }
