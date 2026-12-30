@@ -13,7 +13,7 @@ A to-do app written in [Blood](https://blood-lang.org), built as a study project
 
 ## Current status
 
-The first core increment is implemented as a lib-first Blood package named `todo` at the repository root, pinned to Blood `0.0.25` with locked dependencies. It covers the Todo domain, a `TodoStore` storage boundary, a SQLite adapter built on `pkg/bsqlite`, and service use cases for adding, fetching, editing, deleting, completing, undoing, and listing Todos.
+The first core increment is implemented as a lib-first Blood package named `todo` at the repository root, pinned to Blood `0.0.27` with locked dependencies. It covers the Todo domain, a `TodoStore` storage boundary, a SQLite adapter built on `pkg/bsqlite`, and service use cases for adding, fetching, editing, deleting, completing, undoing, and listing Todos.
 
 This increment deliberately contains no CLI, TUI, HTTP API, executable entry point, in-memory store, or TLA+ model. Those remain outside the core scope. Behavior-focused tests run against real temporary SQLite files and fixed clocks, pure domain tests include seeded property checks, and GitHub Actions runs the core verification gate.
 
@@ -65,7 +65,7 @@ graph TD
 
 ## Prerequisites
 
-- **Blood `0.0.25`** installed and available as `blood` (the root `package.blood` pins the toolchain and `package.lock` records locked packages).
+- **Blood `0.0.27`** installed and available as `blood` (the root `package.blood` pins the toolchain and `package.lock` records locked packages).
 - **Clang 16+** for native builds and tests, plus **`lld`** on Linux. On Ubuntu 24.04:
 
   ```sh
@@ -116,7 +116,7 @@ The guides are grounded in the implemented package:
 
 ## CI
 
-GitHub Actions runs on pull requests, pushes to `main`, and manual dispatch. The `Core package checks` job uses `ubuntu-24.04`, installs Clang and `lld`, sets up Blood via `anomalyco/blood/.github/actions/setup-blood@v0.0.25`, runs `blood pkg fetch`, then runs `blood check`, `blood lint`, and `blood test`. The workflow has read-only `contents` permission, a 15-minute timeout, and concurrency cancellation. See the [workflow commands guide](docs/guides/07-workflow-commands.md) for details.
+GitHub Actions runs on pull requests, pushes to `main`, and manual dispatch. The `Core package checks` job uses `ubuntu-24.04`, installs Clang and `lld`, sets up Blood via `anomalyco/blood/.github/actions/setup-blood@v0.0.27`, runs `blood pkg fetch`, then runs `blood check`, `blood lint`, and `blood test`. The workflow has read-only `contents` permission, a 15-minute timeout, and concurrency cancellation. See the [workflow commands guide](docs/guides/07-workflow-commands.md) for details.
 
 ## License
 
