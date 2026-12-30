@@ -29,7 +29,6 @@ priv fn conc_add(x: u64, y: u64) -> u64 needs { std.tasks.Tasks } {
 priv fn all_arms_fail() -> u64 needs { std.tasks.Tasks } fails { ArmError } {
     race_ok {
         {
-            // Virtual-time BIR VM sleep (no-op natively) so arm 1 fails first.
             std.tasks.fiber_sleep(1_000_000u64)
             fail ArmError { code: 7 }
         },
