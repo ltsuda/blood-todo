@@ -650,10 +650,21 @@ test "edit requires a change and rejects conflicting clear flags" {
         assert conflict_description.code == 2 && conflict_description.stdout == ""
         assert conflict_description.stderr.contains("--description")
         assert conflict_description.stderr.contains("--clear-description")
-        let conflict_categories = invoke(["edit", "1", "-c", "work", "--clear-categories", "--db", db])
+        let reversed_description = invoke(["edit", "1", "--clear-description", "-d", "x", "--db", db.clone()])
+        assert reversed_description.code == 2 && reversed_description.stdout == ""
+        assert reversed_description.stderr.contains("--description")
+        assert reversed_description.stderr.contains("--clear-description")
+        let conflict_categories = invoke(["edit", "1", "-c", "work", "--clear-categories", "--db", db.clone()])
         assert conflict_categories.code == 2 && conflict_categories.stdout == ""
         assert conflict_categories.stderr.contains("--category")
         assert conflict_categories.stderr.contains("--clear-categories")
+        let conflict_categories_json = invoke(["--json", "edit", "1", "-c", "work", "--clear-categories", "--db", db.clone()])
+        assert conflict_categories_json.code == 2 && conflict_categories_json.stdout == ""
+        assert conflict_categories_json.stderr == "{\"kind\":\"conflict\",\"cmd\":\"btd edit\",\"first\":\"-c\",\"second\":\"--clear-categories\"}\n"
+        let reversed_categories = invoke(["edit", "1", "--clear-categories", "-c", "work", "--db", db])
+        assert reversed_categories.code == 2 && reversed_categories.stdout == ""
+        assert reversed_categories.stderr.contains("--category")
+        assert reversed_categories.stderr.contains("--clear-categories")
     }
 }
 
@@ -690,7 +701,7 @@ test "edit updates keep, set, clear, and replacement modes in human and JSON out
     }
 }
 
-test "edit maps domain errors, malformed IDs, and invalid Categories to locked contracts" {
+test "edit maps domain errors, malformed TodoIds, and invalid Categories to locked contracts" {
     provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
         let tmp = std.test.TempDir.with_prefix("btd-edit-errors")?
         defer std.test.TempDir.close_quiet(move tmp)
@@ -765,6 +776,26 @@ test "edit validation failures and help have no database side effects" {
         let missing_id = invoke(["edit", "--db", never.clone()])
         assert missing_id.code == 2 && missing_id.stdout == ""
         assert missing_id.stderr.contains("<ID>")
+        let empty_db = invoke(["edit", "1", "-t", "x", "--db", ""])
+        assert empty_db.code == 2 && empty_db.stdout == ""
+        assert empty_db.stderr == "error: --db path must not be empty\n\nUsage: btd edit [OPTIONS] <ID>\n\nFor more information, try '--help'.\n"
+        let empty_db_json = invoke(["--json", "edit", "1", "-t", "x", "--db", ""])
+        assert empty_db_json.code == 2 && empty_db_json.stdout == ""
+        assert empty_db_json.stderr == "{\"kind\":\"custom\",\"cmd\":\"btd edit\",\"message\":\"--db path must not be empty\"}\n"
+        let empty_db_no_change = invoke(["edit", "1", "--db", ""])
+        assert empty_db_no_change.code == 2 && empty_db_no_change.stdout == ""
+        assert empty_db_no_change.stderr.starts_with("error: --db path must not be empty")
+        let local = std.test.TempDir.join(tmp, ".local")?
+        assert !(std.sys.Fs.exists(local)?)
+        std.sys.Env.Test.unset("HOME")
+        std.sys.Env.Test.unset("BTD_DB")
+        std.sys.Env.Test.unset("XDG_DATA_HOME")
+        let no_change_no_home = invoke(["edit", "1"])
+        assert no_change_no_home.code == 2 && no_change_no_home.stdout == ""
+        assert no_change_no_home.stderr.starts_with("error: edit requires at least one of")
+        let no_change_no_home_json = invoke(["--json", "edit", "1"])
+        assert no_change_no_home_json.code == 2 && no_change_no_home_json.stdout == ""
+        assert no_change_no_home_json.stderr.starts_with("{\"kind\":\"custom\",\"cmd\":\"btd edit\",\"message\":\"edit requires at least one of")
         assert !(std.sys.Fs.exists(never_parent)?)
         assert !(std.sys.Fs.exists(never)?)
     }
@@ -805,7 +836,7 @@ test "complete and undo transition Status idempotently and preserve other fields
     }
 }
 
-test "complete and undo map missing IDs and storage errors to locked contracts" {
+test "complete and undo map missing TodoIds and storage errors to locked contracts" {
     provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
         let tmp = std.test.TempDir.with_prefix("btd-status-errors")?
         defer std.test.TempDir.close_quiet(move tmp)
@@ -861,6 +892,24 @@ test "complete and undo map missing IDs and storage errors to locked contracts" 
         let schema_undo = invoke(["undo", "1", "--db", schema_db])
         assert schema_undo.code == 1 && schema_undo.stdout == ""
         assert schema_undo.stderr == "error: unsupported schema version 2\n"
+        let never = std.test.TempDir.join(tmp, "never/todos.db")?
+        let never_parent = std.test.TempDir.join(tmp, "never")?
+        let missing_complete_id = invoke(["complete", "--db", never.clone()])
+        assert missing_complete_id.code == 2 && missing_complete_id.stdout == ""
+        assert missing_complete_id.stderr.contains("<ID>")
+        let missing_undo_id = invoke(["undo", "--db", never.clone()])
+        assert missing_undo_id.code == 2 && missing_undo_id.stdout == ""
+        assert missing_undo_id.stderr.contains("<ID>")
+        let malformed_no_side_effects = invoke(["complete", "abc", "--db", never.clone()])
+        assert malformed_no_side_effects.code == 2 && malformed_no_side_effects.stdout == ""
+        let empty_db_complete = invoke(["complete", "1", "--db", ""])
+        assert empty_db_complete.code == 2 && empty_db_complete.stdout == ""
+        assert empty_db_complete.stderr == "error: --db path must not be empty\n\nUsage: btd complete <ID>\n\nFor more information, try '--help'.\n"
+        let empty_db_undo_json = invoke(["--json", "undo", "1", "--db", ""])
+        assert empty_db_undo_json.code == 2 && empty_db_undo_json.stdout == ""
+        assert empty_db_undo_json.stderr == "{\"kind\":\"custom\",\"cmd\":\"btd undo\",\"message\":\"--db path must not be empty\"}\n"
+        assert !(std.sys.Fs.exists(never_parent)?)
+        assert !(std.sys.Fs.exists(never)?)
     }
 }
 

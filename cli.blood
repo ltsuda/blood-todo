@@ -209,11 +209,11 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs,
             }
             .Complete { id } => {
                 let cmd_id = child_command(spec, "complete")
-                .Ok(execute_status_change(db_option, json_mode, cmd_id, "btd complete", id, true)?)
+                .Ok(execute_status_change(db_option, json_mode, cmd_id, "btd complete", id, .Completed)?)
             }
             .Undo { id } => {
                 let cmd_id = child_command(spec, "undo")
-                .Ok(execute_status_change(db_option, json_mode, cmd_id, "btd undo", id, false)?)
+                .Ok(execute_status_change(db_option, json_mode, cmd_id, "btd undo", id, .Open)?)
             }
         }
     } catch {
@@ -305,8 +305,8 @@ priv fn map_todo_error(error: todo.domain.TodoError, cmd_path: str) -> Failure {
     }
 }
 
-/// Resolves the database path from `--db`, `BTD_DB`, absolute `XDG_DATA_HOME`, or the home fallback, keeping paths verbatim; fails with the locked usage error for an empty `--db` path or an I/O error when no home directory is available.
-priv fn resolve_database(db: Option<str>, cmd: cli.CmdId, cmd_path: str) -> str needs { std.sys.Env } fails { Failure } {
+/// Rejects an explicit empty `--db` path for `cmd` with the locked usage error.
+priv fn validate_db_option(db: Option<str>, cmd: cli.CmdId) -> () fails { Failure } {
     if db is .Some(path) {
         if path.is_empty() {
             fail Failure.Usage {
@@ -314,6 +314,13 @@ priv fn resolve_database(db: Option<str>, cmd: cli.CmdId, cmd_path: str) -> str 
                 message: "--db path must not be empty"
             }
         }
+    }
+}
+
+/// Resolves the database path from `--db`, `BTD_DB`, absolute `XDG_DATA_HOME`, or the home fallback, keeping paths verbatim; fails with the locked usage error for an empty `--db` path or an I/O error when no home directory is available.
+priv fn resolve_database(db: Option<str>, cmd: cli.CmdId, cmd_path: str) -> str needs { std.sys.Env } fails { Failure } {
+    validate_db_option(db, cmd)?
+    if db is .Some(path) {
         return path.clone()
     }
     if std.sys.Env.var_non_empty("BTD_DB") is .Some(value) {
@@ -508,13 +515,14 @@ priv fn execute_edit(
     category: Vec<CategoryArg>,
     clear_categories: bool
 ) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
-    let path = resolve_database(db, cmd, cmd_path)?
+    validate_db_option(db, cmd)?
     if title is .None && description is .None && !clear_description && category.is_empty() && !clear_categories {
         fail Failure.Usage {
             cmd
             message: "edit requires at least one of --title, --description, --clear-description, --category, or --clear-categories"
         }
     }
+    let path = resolve_database(db, cmd, cmd_path)?
     let description_edit: todo.domain.DescriptionEdit = if clear_description {
         .Clear
     } else if description is .Some(text) {
@@ -551,24 +559,23 @@ priv fn execute_edit(
     write_output(output, cmd_path)?
 }
 
-/// Executes `btd complete` or `btd undo` for the parsed TodoId, transitions the Todo through core, and writes its human table or JSON object.
+/// Executes `btd complete` or `btd undo` for the parsed TodoId, transitions the Todo to `target` through core, and writes its human table or JSON object.
 priv fn execute_status_change(
     db: Option<str>,
     json_mode: bool,
     cmd: cli.CmdId,
     cmd_path: str,
     id: i64,
-    complete: bool
+    target: todo.domain.Status
 ) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let path = resolve_database(db, cmd, cmd_path)?
     let db_handle = open_initialized_database(path, cmd_path)?
     let todo_id = todo.domain.TodoId.from_i64(id)
     let result: Result<todo.domain.Todo, Failure> = provide { todo.sqlite.TodoStore.Sqlite(move db_handle) } {
         try {
-            .Ok(if complete {
-                todo.service.complete(todo_id)?
-            } else {
-                todo.service.undo(todo_id)?
+            .Ok(match target {
+                .Completed => todo.service.complete(todo_id)?,
+                .Open => todo.service.undo(todo_id)?,
             })
         } catch {
             error => .Err(map_todo_error(error, cmd_path))
