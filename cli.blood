@@ -142,7 +142,7 @@ priv enum Failure {
         message: str
         cmd: str
     }
-    /// A delete confirmation cancelled by the user.
+    /// A delete confirmation cancelled by the user, reported without the human `error: ` prefix.
     Cancelled {
         cmd: str
     }
@@ -342,7 +342,6 @@ priv fn validate_db_option(db: Option<str>, cmd: cli.CmdId) -> () fails { Failur
 
 /// Resolves the database path from `--db`, `BTD_DB`, absolute `XDG_DATA_HOME`, or the home fallback, keeping paths verbatim; fails with the locked usage error for an empty `--db` path or an I/O error when no home directory is available.
 priv fn resolve_database(db: Option<str>, cmd: cli.CmdId, cmd_path: str) -> str needs { std.sys.Env } fails { Failure } {
-    validate_db_option(db, cmd)?
     if db is .Some(path) {
         return path.clone()
     }
@@ -409,6 +408,7 @@ priv fn open_initialized_database(path: str, cmd_path: str) -> bsqlite.Database 
 
 /// Executes `btd init`, creates missing parent directories, initializes the SQLite database, and writes the confirmation.
 priv fn execute_init(db: Option<str>, json_mode: bool, cmd: cli.CmdId, cmd_path: str) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    validate_db_option(db, cmd)?
     let path = resolve_database(db, cmd, cmd_path)?
     prepare_database(path, cmd_path)?
     let db_handle = open_database(path, cmd_path, false)?
@@ -442,6 +442,7 @@ priv fn execute_create(
     description: Option<str>,
     category: Vec<CategoryArg>
 ) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Failure } {
+    validate_db_option(db, cmd)?
     let path = resolve_database(db, cmd, cmd_path)?
     let db_handle = open_initialized_database(path, cmd_path)?
     let input = todo.domain.NewTodo {
@@ -472,6 +473,7 @@ priv fn execute_get(
     cmd_path: str,
     id: i64
 ) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    validate_db_option(db, cmd)?
     let path = resolve_database(db, cmd, cmd_path)?
     let db_handle = open_initialized_database(path, cmd_path)?
     let todo_id = todo.domain.TodoId.from_i64(id)
@@ -500,6 +502,7 @@ priv fn execute_list(
     on: Option<CalendarDayArg>,
     sort: SortArg
 ) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    validate_db_option(db, cmd)?
     let path = resolve_database(db, cmd, cmd_path)?
     let db_handle = open_initialized_database(path, cmd_path)?
     let todo_filter = todo.domain.TodoFilter {
@@ -695,6 +698,7 @@ priv fn execute_status_change(
     id: i64,
     target: todo.domain.Status
 ) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    validate_db_option(db, cmd)?
     let path = resolve_database(db, cmd, cmd_path)?
     let db_handle = open_initialized_database(path, cmd_path)?
     let todo_id = todo.domain.TodoId.from_i64(id)

@@ -941,6 +941,11 @@ test "delete refuses non-interactive stdin without yes and has no side effects" 
         let refused_json = invoke(["--json", "delete", "1", "--db", never.clone()])
         assert refused_json.code == 2 && refused_json.stdout == ""
         assert refused_json.stderr == "{\"kind\":\"custom\",\"cmd\":\"btd delete\",\"message\":\"delete requires --yes when stdin is not a terminal\"}\n"
+        let default_refused = invoke(["delete", "1"])
+        assert default_refused.code == 2 && default_refused.stdout == ""
+        assert default_refused.stderr == refused.stderr
+        let local = std.test.TempDir.join(tmp, ".local")?
+        assert !(std.sys.Fs.exists(local)?)
         assert !(std.sys.Fs.exists(never_parent)?)
         assert !(std.sys.Fs.exists(never)?)
     }
@@ -962,6 +967,9 @@ test "delete with yes bypasses prompt and TTY checks in human and JSON modes" {
         std.sys.Clock.Test.advance(std.time.seconds(1))
         let third = invoke(["create", "Third", "--db", db.clone()])
         assert third.code == 0 && third.stderr == ""
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        let fourth = invoke(["create", "Fourth", "--db", db.clone()])
+        assert fourth.code == 0 && fourth.stderr == ""
         std.sys.Stdio.Capture.set_tty(false)
         let non_tty_yes = invoke(["delete", "1", "--yes", "--db", db.clone()])
         assert non_tty_yes.code == 0 && non_tty_yes.stderr == ""
@@ -976,9 +984,12 @@ test "delete with yes bypasses prompt and TTY checks in human and JSON modes" {
         assert non_tty_short.code == 0 && non_tty_short.stderr == ""
         assert non_tty_short.stdout == "{\"deleted\":true,\"id\":2}\n"
         std.sys.Stdio.Capture.set_tty(true)
-        let tty_yes = invoke(["--json", "delete", "3", "--yes", "--db", db.clone()])
-        assert tty_yes.code == 0 && tty_yes.stderr == ""
-        assert tty_yes.stdout == "{\"deleted\":true,\"id\":3}\n"
+        let tty_yes_json = invoke(["--json", "delete", "3", "--yes", "--db", db.clone()])
+        assert tty_yes_json.code == 0 && tty_yes_json.stderr == ""
+        assert tty_yes_json.stdout == "{\"deleted\":true,\"id\":3}\n"
+        let tty_yes_human = invoke(["delete", "4", "--yes", "--db", db.clone()])
+        assert tty_yes_human.code == 0 && tty_yes_human.stderr == ""
+        assert tty_yes_human.stdout == "Deleted todo 4.\n"
         let empty = invoke(["list", "--db", db])
         assert empty.code == 0 && empty.stdout == "No todos found.\n"
     }
@@ -1063,6 +1074,19 @@ test "delete interactive cancellation removes nothing and prints locked output" 
         let json_cancel = invoke(["--json", "delete", "1", "--db", db.clone()])
         assert json_cancel.code == 1 && json_cancel.stdout == ""
         assert json_cancel.stderr == "Delete todo 1? [y/N] {\"kind\":\"cancelled\",\"cmd\":\"btd delete\",\"message\":\"Delete cancelled.\"}\n"
+        std.sys.Stdio.Capture.feed([255u8, 10u8])
+        let invalid_utf8 = invoke(["delete", "1", "--db", db.clone()])
+        assert invalid_utf8.code == 1 && invalid_utf8.stdout == ""
+        assert invalid_utf8.stderr == "Delete todo 1? [y/N] Delete cancelled.\n"
+        let home2 = std.test.TempDir.join(tmp, "home2")?
+        std.sys.Fs.make_dir_all(home2)?
+        std.sys.Env.Test.set("HOME", home2)
+        std.sys.Stdio.Capture.feed_text("n\n")
+        let default_cancel = invoke(["delete", "1"])
+        assert default_cancel.code == 1 && default_cancel.stdout == ""
+        assert default_cancel.stderr == "Delete todo 1? [y/N] Delete cancelled.\n"
+        let local2 = std.path.join(home2, ".local")
+        assert !(std.sys.Fs.exists(local2)?)
         let still_kept = invoke(["get", "1", "--db", db])
         assert still_kept.code == 0 && still_kept.stderr == ""
         assert still_kept.stdout.contains("Keep")
