@@ -4,7 +4,7 @@ This guide collects the commands used to develop, verify, and ship the core pack
 
 ## Prerequisites
 
-- Blood `0.0.27` installed and available as `blood`.
+- Blood `0.0.28` installed and available as `blood`.
 - Clang 16+ and `lld` for native tests and builds. On Ubuntu 24.04:
 
   ```sh
@@ -29,7 +29,7 @@ Generated Blood state is ignored by `.gitignore`:
 /btd
 ```
 
-With Blood `0.0.27`, default stores live in the user cache rather than a project-local `.blood/` directory, so the old project directory can safely be removed and is not committed.
+With Blood `0.0.28`, default stores live in the user cache rather than a project-local `.blood/` directory, so the old project directory can safely be removed and is not committed.
 
 ## Inner loop
 
@@ -89,7 +89,7 @@ Workflow properties:
 - Concurrency group per ref with `cancel-in-progress: true`, so superseded runs are cancelled.
 - `actions/checkout@v7` for repository checkout.
 - Installs Clang and `lld` with `apt-get`.
-- Uses the official `anomalyco/blood/.github/actions/setup-blood@v0.0.27` action, which reads the `toolchain` pin from `package.blood` and caches the toolchain and locked packages.
+- Uses the official `anomalyco/blood/.github/actions/setup-blood@v0.0.28` action, which reads the `toolchain` pin from `package.blood` and caches the toolchain and locked packages.
 - Runs `blood pkg fetch`, `blood check`, `blood lint`, `blood test`, `blood test --engine vm domain_tests.blood`, and `blood build todo.main -o btd`, then smoke-checks `./btd --version` against `btd 0.1.0`.
 
 The CI workflow does not add a macOS/Windows matrix, release job, or deployment step.
@@ -103,16 +103,16 @@ The toolchain version appears in coordinated places:
 3. `.github/workflows/ci.yml` — update the `setup-blood` action tag to match.
 4. `README.md` and `docs/guides/` — update version references.
 
-Some releases ship rewrite rules. The v0.0.27 upgrade sequence from v0.0.25 is:
+Some releases ship rewrite rules. The v0.0.28 upgrade sequence from v0.0.27 is:
 
 ```sh
 export BLOOD_TOOLCHAIN=local
 blood pkg update
-blood rewrite --to 0.0.27 --from 0.0.25
-blood rewrite --to 0.0.27 --from 0.0.25 --apply
+blood rewrite --to 0.0.28 --from 0.0.27
+blood rewrite --to 0.0.28 --from 0.0.27 --apply
 ```
 
-Run the preview before `--apply`, and review the result. Blood `0.0.27` adds `.Random` to the `bsqlite` dependency capabilities, so `package.blood` and `package.lock` both list it.
+Run the preview before `--apply`, and review the result. The current `package.blood` and `package.lock` include the `.Random` capability required by `bsqlite`.
 
 After an upgrade, run the finish gate again. Breaking standard-library changes can surface in Blood source during `blood check` and tests, as with the `Mutex.with` update in v0.0.23.
 
