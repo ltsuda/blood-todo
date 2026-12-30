@@ -102,7 +102,6 @@ The toolchain version appears in coordinated places:
 2. `package.lock` — update with `blood pkg update` or `blood pkg lock` using the new toolchain.
 3. `.github/workflows/ci.yml` — update the `setup-blood` action tag to match.
 4. `README.md` and `docs/guides/` — update version references.
-5. `.agents/skills/blood/` — sync the project Blood skill snapshot from the installed toolchain when needed.
 
 Some releases ship rewrite rules. The v0.0.27 upgrade sequence from v0.0.25 is:
 
