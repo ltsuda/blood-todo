@@ -10,6 +10,44 @@ priv enum CategoryArg {
     Finance
 }
 
+/// A parsed Sort choice mapped to the supported Todo list orderings.
+@derive(Copy, Eq, Show, cli.Value)
+priv enum SortArg {
+    Latest,
+    Oldest,
+    Title
+}
+
+/// A strict UTC calendar date argument in `YYYY-MM-DD` form.
+@derive(Copy, Eq, Show)
+priv struct DateArg {
+    date: std.time.Date
+}
+
+impl cli.Value for todo.cli.DateArg {
+    fn kind() -> cli.Kind {
+        cli.Kind.One
+    }
+    fn read(move texts: Vec<str>) -> todo.cli.DateArg fails { cli.ValueError } {
+        if texts.is_empty() {
+            fail cli.ValueError { text: "", expected: "a date in YYYY-MM-DD form" }
+        }
+        let text = texts[texts.len() - 1]
+        let parsed: Result<std.time.Date, std.Malformed> = try {
+            .Ok(std.time.parse_date(text)?)
+        } catch {
+            error => .Err(error)
+        }
+        match parsed {
+            .Ok(date) => todo.cli.DateArg { date }
+            .Err(_) => fail cli.ValueError { text: text.clone(), expected: "a date in YYYY-MM-DD form" }
+        }
+    }
+    fn choices() -> Vec<str> {
+        []
+    }
+}
+
 /// The btd subcommands.
 @derive(cli.Command)
 priv enum Command {
@@ -31,6 +69,16 @@ priv enum Command {
     Get {
         @cli.Command(positional: true, allow_non_letter_hyphens: true, help: "Todo ID.")
         id: i64
+    },
+    /// List todos.
+    @cli.Command(help: "List todos.")
+    List {
+        @cli.Command(value_name: "SUBSTRING", help: "Case-insensitive title substring filter.")
+        filter: Option<str>
+        @cli.Command(value_name: "YYYY-MM-DD", help: "Match todos created on this UTC date.")
+        on: Option<DateArg>
+        @cli.Command(value_name: "SORT", default: "latest", help: "Sort order.")
+        sort: SortArg
     }
 }
 
@@ -114,6 +162,10 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs,
                 let cmd_id = child_command(spec, "get")
                 .Ok(execute_get(db_option, json_mode, cmd_id, "btd get", id)?)
             }
+            .List { filter, on, sort } => {
+                let cmd_id = child_command(spec, "list")
+                .Ok(execute_list(db_option, json_mode, cmd_id, "btd list", filter, on, sort)?)
+            }
         }
     } catch {
         error => .Err(error)
@@ -162,6 +214,15 @@ priv fn map_categories(values: Vec<CategoryArg>) -> Vec<todo.domain.Category> {
         categories.push(map_category(value))
     }
     categories
+}
+
+/// Maps a CLI Sort choice to its domain TodoSort.
+priv fn map_sort(value: SortArg) -> todo.domain.TodoSort {
+    match value {
+        .Latest => .Latest
+        .Oldest => .Oldest
+        .Title => .Title
+    }
 }
 
 /// Maps a domain TodoError to its locked CLI failure kind and message.
@@ -354,6 +415,41 @@ priv fn execute_get(
     write_output(output, cmd_path)?
 }
 
+/// Executes `btd list` for the parsed filter, UTC date, and sort, loads matching Todos, and writes the human table or JSON array.
+priv fn execute_list(
+    db: Option<str>,
+    json_mode: bool,
+    cmd: cli.CmdId,
+    cmd_path: str,
+    filter: Option<str>,
+    on: Option<DateArg>,
+    sort: SortArg
+) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let path = resolve_database(db, cmd, cmd_path)?
+    let db_handle = open_initialized_database(path, cmd_path)?
+    let todo_filter = todo.domain.TodoFilter {
+        title_contains: filter.clone()
+        created_on: match on {
+            .Some(value) => .Some(value.date),
+            .None => .None
+        }
+        sort: map_sort(sort)
+    }
+    let result: Result<Vec<todo.domain.Todo>, Failure> = provide { todo.sqlite.TodoStore.Sqlite(move db_handle) } {
+        try {
+            .Ok(todo.service.list(todo_filter)?)
+        } catch {
+            error => .Err(map_todo_error(error, cmd_path))
+        }
+    }
+    let todos = match result {
+        .Ok(value) => value,
+        .Err(failure) => fail failure
+    }
+    let output = render_list_output(todos, json_mode)
+    write_output(output, cmd_path)?
+}
+
 /// Writes `text` to standard output, mapping a broken or failing stream to a runtime I/O failure for `cmd_path`.
 priv fn write_output(text: str, cmd_path: str) -> () needs { std.sys.Stdio } fails { Failure } {
     try {
@@ -399,6 +495,22 @@ priv fn render_todo_output(todo: todo.domain.Todo, json_mode: bool) -> str {
         "$encoded\n"
     } else {
         let todos: Vec<todo.domain.Todo> = [todo.clone()]
+        render_table(todos)
+    }
+}
+
+/// Renders a list of Todos as a compact JSON array or a human table, printing the locked empty-result text when none match.
+priv fn render_list_output(todos: Vec<todo.domain.Todo>, json_mode: bool) -> str {
+    if json_mode {
+        let items: Vec<TodoJson> = []
+        for todo in todos {
+            items.push(todo_to_json(todo))
+        }
+        let encoded = std.json.encode(items)
+        "$encoded\n"
+    } else if todos.is_empty() {
+        "No todos found.\n"
+    } else {
         render_table(todos)
     }
 }

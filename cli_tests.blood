@@ -37,9 +37,25 @@ priv fn init_database(db: str) needs {
     assert result.code == 0 && result.stderr == ""
 }
 
+/// The Todo ID projection used by CLI tests to assert JSON list order.
+@derive(std.Json, Copy)
+priv struct IdOnly {
+    id: i64
+}
+
+/// Returns the ordered TodoId integers from the compact JSON Todo array in `text`.
+priv fn json_ids(text: str) -> Vec<i64> fails { std.json.Bad } {
+    let items: Vec<IdOnly> = std.json.decode<Vec<IdOnly>>(text)?
+    let ids: Vec<i64> = []
+    for item in items {
+        ids.push(item.id)
+    }
+    ids
+}
+
 /// The full root help page shared by `btd -h` and `btd --help`.
 priv fn root_help_text() -> str {
-    "Manage todos stored in a local SQLite database.\n\nUsage: btd [OPTIONS] <COMMAND>\n\nCommands:\n  init    Initialize the todo database.\n  create  Add a new todo.\n  get     Show one todo.\n\nOptions:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n  -h, --help       Print help\n  -V, --version    Print version\n"
+    "Manage todos stored in a local SQLite database.\n\nUsage: btd [OPTIONS] <COMMAND>\n\nCommands:\n  init    Initialize the todo database.\n  create  Add a new todo.\n  get     Show one todo.\n  list    List todos.\n\nOptions:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n  -h, --help       Print help\n  -V, --version    Print version\n"
 }
 
 /// The full init help page.
@@ -55,6 +71,11 @@ priv fn create_help_text() -> str {
 /// The full get help page.
 priv fn get_help_text() -> str {
     "Show one todo.\n\nUsage: btd get <ID>\n\nArguments:\n  <ID>  Todo ID.\n\nOptions:\n  -h, --help  Print help\n\nGlobal Options:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n"
+}
+
+/// The full list help page.
+priv fn list_help_text() -> str {
+    "List todos.\n\nUsage: btd list [OPTIONS]\n\nOptions:\n      --filter <SUBSTRING>  Case-insensitive title substring filter.\n      --on <YYYY-MM-DD>     Match todos created on this UTC date.\n      --sort <SORT>         Sort order. [default: latest] [possible values: latest, oldest, title]\n  -h, --help                Print help\n\nGlobal Options:\n      --db <PATH>  Path to the SQLite database.\n      --json       Print output as JSON.\n"
 }
 
 test "root help prints locked copy and has no database side effects" {
@@ -77,7 +98,7 @@ test "root help prints locked copy and has no database side effects" {
     }
 }
 
-test "subcommand help prints locked init, create, and get copy" {
+test "subcommand help prints locked init, create, get, and list copy" {
     provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
         let tmp = std.test.TempDir.with_prefix("btd-subhelp")?
         defer std.test.TempDir.close_quiet(move tmp)
@@ -109,6 +130,15 @@ test "subcommand help prints locked init, create, and get copy" {
         let get_json = invoke(["--json", "get", "-h"])
         assert get_json.code == 0 && get_json.stderr == ""
         assert get_json.stdout == get_help_text()
+        let list_long = invoke(["list", "--help"])
+        assert list_long.code == 0 && list_long.stderr == ""
+        assert list_long.stdout == list_help_text()
+        let list_short = invoke(["list", "-h"])
+        assert list_short.code == 0 && list_short.stderr == ""
+        assert list_short.stdout == list_help_text()
+        let list_json = invoke(["--json", "list", "-h"])
+        assert list_json.code == 0 && list_json.stderr == ""
+        assert list_json.stdout == list_help_text()
         let local = std.test.TempDir.join(tmp, ".local")?
         assert !(std.sys.Fs.exists(local)?)
     }
@@ -260,6 +290,281 @@ test "create and get print human tables and JSON and persist across invocations"
         let second_human = invoke(["get", "2", "--db", db])
         assert second_human.code == 0 && second_human.stderr == ""
         assert second_human.stdout == "ID  Status  Title     Categories  Description  Created\n2   open    Pay rent  -           -            2024-01-01 00:00:00Z\n"
+    }
+}
+
+test "list prints empty and populated human tables and JSON arrays with global options anywhere" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-list")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
+        let empty_human = invoke(["list", "--db", db.clone()])
+        assert empty_human.code == 0 && empty_human.stderr == ""
+        assert empty_human.stdout == "No todos found.\n"
+        let empty_json = invoke(["--json", "--db", db.clone(), "list"])
+        assert empty_json.code == 0 && empty_json.stderr == ""
+        assert empty_json.stdout == "[]\n"
+        let empty_json_after = invoke(["list", "--db", db.clone(), "--json"])
+        assert empty_json_after.code == 0 && empty_json_after.stderr == ""
+        assert empty_json_after.stdout == "[]\n"
+        std.sys.Clock.Test.advance(std.time.seconds(1_704_067_200))
+        let first = invoke(["create", "Buy milk", "-d", "Get 2%", "-c", "health", "-c", "home", "--db", db.clone()])
+        assert first.code == 0 && first.stderr == ""
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        let second = invoke(["create", "Pay rent", "-c", "finance", "--db", db.clone()])
+        assert second.code == 0 && second.stderr == ""
+        let human = invoke(["--db", db.clone(), "list"])
+        assert human.code == 0 && human.stderr == ""
+        let want_table = "ID  Status  Title     Categories    Description  Created\n2   open    Pay rent  finance       -            2024-01-01 00:01:00Z\n1   open    Buy milk  home, health  Get 2%       2024-01-01 00:00:00Z\n"
+        assert human.stdout == want_table
+        let json = invoke(["list", "--json", "--db", db])
+        assert json.code == 0 && json.stderr == ""
+        let want_json = "[{\"id\":2,\"title\":\"Pay rent\",\"description\":null,\"status\":\"open\",\"categories\":[\"finance\"],\"created_at\":\"2024-01-01T00:01:00Z\"},{\"id\":1,\"title\":\"Buy milk\",\"description\":\"Get 2%\",\"status\":\"open\",\"categories\":[\"home\",\"health\"],\"created_at\":\"2024-01-01T00:00:00Z\"}]\n"
+        assert json.stdout == want_json
+    }
+}
+
+test "list sorts by latest, oldest, and title with tie-breakers and Unicode ordering" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-list-sorts")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
+        std.sys.Clock.Test.advance(std.time.seconds(1_704_067_200))
+        let first = invoke(["create", "Apple", "--db", db.clone()])
+        assert first.code == 0 && first.stderr == ""
+        let second = invoke(["create", "banana", "--db", db.clone()])
+        assert second.code == 0 && second.stderr == ""
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        let third = invoke(["create", "apple", "--db", db.clone()])
+        assert third.code == 0 && third.stderr == ""
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        let fourth = invoke(["create", "Äpfel", "--db", db.clone()])
+        assert fourth.code == 0 && fourth.stderr == ""
+        let fifth = invoke(["create", "äpfel", "--db", db.clone()])
+        assert fifth.code == 0 && fifth.stderr == ""
+        let sixth = invoke(["create", "Zebra", "--db", db.clone()])
+        assert sixth.code == 0 && sixth.stderr == ""
+        let default_list = invoke(["list", "--json", "--db", db.clone()])
+        assert default_list.code == 0 && default_list.stderr == ""
+        assert json_ids(default_list.stdout)? == [6, 5, 4, 3, 2, 1]
+        let latest = invoke(["list", "--sort", "latest", "--json", "--db", db.clone()])
+        assert latest.code == 0 && latest.stderr == ""
+        assert latest.stdout == default_list.stdout
+        let oldest = invoke(["list", "--sort", "oldest", "--json", "--db", db.clone()])
+        assert oldest.code == 0 && oldest.stderr == ""
+        assert json_ids(oldest.stdout)? == [1, 2, 3, 4, 5, 6]
+        let title = invoke(["list", "--sort", "title", "--json", "--db", db])
+        assert title.code == 0 && title.stderr == ""
+        assert json_ids(title.stdout)? == [3, 1, 2, 6, 5, 4]
+    }
+}
+
+test "list combines Title substring and UTC creation-day filters with AND semantics for every sort" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-list-filters")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
+        std.sys.Clock.Test.advance(std.time.seconds(1_704_153_599))
+        let old_report = invoke(["create", "Report old", "--db", db.clone()])
+        assert old_report.code == 0 && old_report.stderr == ""
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        let early_report = invoke(["create", "report early", "--db", db.clone()])
+        assert early_report.code == 0 && early_report.stderr == ""
+        std.sys.Clock.Test.advance(std.time.seconds(43_200))
+        let late_other = invoke(["create", "Other late", "--db", db.clone()])
+        assert late_other.code == 0 && late_other.stderr == ""
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        let late_report = invoke(["create", "Report late", "--db", db.clone()])
+        assert late_report.code == 0 && late_report.stderr == ""
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        let late_apple = invoke(["create", "apple late", "--db", db.clone()])
+        assert late_apple.code == 0 && late_apple.stderr == ""
+        let filter_report = invoke(["list", "--filter", "report", "--json", "--db", db.clone()])
+        assert filter_report.code == 0 && filter_report.stderr == ""
+        assert json_ids(filter_report.stdout)? == [4, 2, 1]
+        let filter_upper = invoke(["list", "--filter", "REPORT", "--json", "--db", db.clone()])
+        assert filter_upper.code == 0 && filter_upper.stderr == ""
+        assert filter_upper.stdout == filter_report.stdout
+        let filter_all = invoke(["list", "--filter", "", "--json", "--db", db.clone()])
+        assert filter_all.code == 0 && filter_all.stderr == ""
+        assert json_ids(filter_all.stdout)? == [5, 4, 3, 2, 1]
+        let filter_spaces = invoke(["list", "--filter", "  report  ", "--db", db.clone()])
+        assert filter_spaces.code == 0 && filter_spaces.stderr == ""
+        assert filter_spaces.stdout == "No todos found.\n"
+        let filter_spaces_json = invoke(["list", "--filter", "  report  ", "--json", "--db", db.clone()])
+        assert filter_spaces_json.code == 0 && filter_spaces_json.stderr == ""
+        assert filter_spaces_json.stdout == "[]\n"
+        let on_first = invoke(["list", "--on", "2024-01-01", "--json", "--db", db.clone()])
+        assert on_first.code == 0 && on_first.stderr == ""
+        assert json_ids(on_first.stdout)? == [1]
+        let on_day = invoke(["list", "--on", "2024-01-02", "--json", "--db", db.clone()])
+        assert on_day.code == 0 && on_day.stderr == ""
+        assert json_ids(on_day.stdout)? == [5, 4, 3, 2]
+        let latest_late = invoke(["list", "--on", "2024-01-02", "--filter", "late", "--sort", "latest", "--json", "--db", db.clone()])
+        assert latest_late.code == 0 && latest_late.stderr == ""
+        assert json_ids(latest_late.stdout)? == [5, 4, 3]
+        let oldest_late = invoke(["list", "--on", "2024-01-02", "--filter", "late", "--sort", "oldest", "--json", "--db", db.clone()])
+        assert oldest_late.code == 0 && oldest_late.stderr == ""
+        assert json_ids(oldest_late.stdout)? == [3, 4, 5]
+        let title_late = invoke(["list", "--on", "2024-01-02", "--filter", "late", "--sort", "title", "--json", "--db", db.clone()])
+        assert title_late.code == 0 && title_late.stderr == ""
+        assert json_ids(title_late.stdout)? == [5, 3, 4]
+        let latest_report = invoke(["list", "--on", "2024-01-02", "--filter", "report", "--sort", "latest", "--json", "--db", db.clone()])
+        assert latest_report.code == 0 && latest_report.stderr == ""
+        assert json_ids(latest_report.stdout)? == [4, 2]
+        let oldest_report = invoke(["list", "--on", "2024-01-02", "--filter", "report", "--sort", "oldest", "--json", "--db", db.clone()])
+        assert oldest_report.code == 0 && oldest_report.stderr == ""
+        assert json_ids(oldest_report.stdout)? == [2, 4]
+        let title_report = invoke(["list", "--on", "2024-01-02", "--filter", "report", "--sort", "title", "--json", "--db", db])
+        assert title_report.code == 0 && title_report.stderr == ""
+        assert json_ids(title_report.stdout)? == [2, 4]
+    }
+}
+
+test "list rejects invalid sort and date values and missing option values without side effects" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-list-usage")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let never = std.test.TempDir.join(tmp, "never/todos.db")?
+        let never_parent = std.test.TempDir.join(tmp, "never")?
+        let bad_sort = invoke(["list", "--sort", "newest", "--db", never.clone()])
+        assert bad_sort.code == 2 && bad_sort.stdout == ""
+        assert bad_sort.stderr.starts_with("error: invalid value 'newest' for '--sort <SORT>'")
+        let bad_sort_case = invoke(["list", "--sort", "Latest", "--db", never.clone()])
+        assert bad_sort_case.code == 2 && bad_sort_case.stdout == ""
+        assert bad_sort_case.stderr.starts_with("error: invalid value 'Latest' for '--sort <SORT>'")
+        let bad_sort_empty = invoke(["list", "--sort", "", "--db", never.clone()])
+        assert bad_sort_empty.code == 2 && bad_sort_empty.stdout == ""
+        let bad_sort_json = invoke(["--json", "list", "--sort", "newest", "--db", never.clone()])
+        assert bad_sort_json.code == 2 && bad_sort_json.stdout == ""
+        assert bad_sort_json.stderr == "{\"kind\":\"invalid_value\",\"cmd\":\"btd list\",\"flag\":\"--sort\",\"display\":\"--sort <SORT>\",\"value\":\"newest\",\"expected\":\"one of: latest, oldest, title\",\"detail\":\"\"}\n"
+        let late_json = invoke(["list", "--sort", "newest", "--json", "--db", never.clone()])
+        assert late_json.code == 2 && late_json.stdout == ""
+        assert late_json.stderr == bad_sort_json.stderr
+        let bad_date = invoke(["list", "--on", "2024-02-30", "--db", never.clone()])
+        assert bad_date.code == 2 && bad_date.stdout == ""
+        assert bad_date.stderr.starts_with("error: invalid value '2024-02-30' for '--on <YYYY-MM-DD>'")
+        let bad_date_shape = invoke(["list", "--on", "2024-1-1", "--db", never.clone()])
+        assert bad_date_shape.code == 2 && bad_date_shape.stdout == ""
+        assert bad_date_shape.stderr.starts_with("error: invalid value '2024-1-1' for '--on <YYYY-MM-DD>'")
+        let bad_date_suffix = invoke(["list", "--on", "2024-01-01T00:00:00Z", "--db", never.clone()])
+        assert bad_date_suffix.code == 2 && bad_date_suffix.stdout == ""
+        assert bad_date_suffix.stderr.starts_with("error: invalid value '2024-01-01T00:00:00Z' for '--on <YYYY-MM-DD>'")
+        let bad_date_month = invoke(["list", "--on", "2024-13-01", "--db", never.clone()])
+        assert bad_date_month.code == 2 && bad_date_month.stdout == ""
+        let bad_date_json = invoke(["--json", "list", "--on", "2024-02-30", "--db", never.clone()])
+        assert bad_date_json.code == 2 && bad_date_json.stdout == ""
+        assert bad_date_json.stderr == "{\"kind\":\"invalid_value\",\"cmd\":\"btd list\",\"flag\":\"--on\",\"display\":\"--on <YYYY-MM-DD>\",\"value\":\"2024-02-30\",\"expected\":\"a date in YYYY-MM-DD form\",\"detail\":\"\"}\n"
+        let missing_filter = invoke(["list", "--filter"])
+        assert missing_filter.code == 2 && missing_filter.stdout == ""
+        assert missing_filter.stderr.starts_with("error: a value is required for '--filter <SUBSTRING>'")
+        let duplicate_filter = invoke(["list", "--filter", "a", "--filter", "b", "--db", never.clone()])
+        assert duplicate_filter.code == 2 && duplicate_filter.stdout == ""
+        assert duplicate_filter.stderr.starts_with("error: the argument '--filter <SUBSTRING>' cannot be used multiple times")
+        let duplicate_on = invoke(["list", "--on", "2024-01-01", "--on", "2024-01-02", "--db", never.clone()])
+        assert duplicate_on.code == 2 && duplicate_on.stdout == ""
+        assert duplicate_on.stderr.starts_with("error: the argument '--on <YYYY-MM-DD>' cannot be used multiple times")
+        let duplicate_sort = invoke(["list", "--sort", "latest", "--sort", "oldest", "--db", never.clone()])
+        assert duplicate_sort.code == 2 && duplicate_sort.stdout == ""
+        assert duplicate_sort.stderr.starts_with("error: the argument '--sort <SORT>' cannot be used multiple times")
+        assert !(std.sys.Fs.exists(never_parent)?)
+        assert !(std.sys.Fs.exists(never)?)
+    }
+}
+
+test "list maps uninitialized, storage, and home resolution errors to locked contracts" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-list-errors")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let fresh = std.test.TempDir.join(tmp, "fresh/todos.db")?
+        let fresh_parent = std.test.TempDir.join(tmp, "fresh")?
+        let uninitialized = invoke(["list", "--db", fresh.clone()])
+        assert uninitialized.code == 1 && uninitialized.stdout == ""
+        assert uninitialized.stderr == "error: database not initialized; run btd init\n"
+        let uninitialized_json = invoke(["list", "--json", "--db", fresh.clone()])
+        assert uninitialized_json.code == 1 && uninitialized_json.stdout == ""
+        assert uninitialized_json.stderr == "{\"kind\":\"storage\",\"cmd\":\"btd list\",\"message\":\"database not initialized; run btd init\"}\n"
+        assert !(std.sys.Fs.exists(fresh_parent)?)
+        assert !(std.sys.Fs.exists(fresh)?)
+        let schema_db = std.test.TempDir.join(tmp, "schema/todos.db")?
+        std.sys.Fs.make_dir_all(std.path.parent(schema_db) ?? "")?
+        let raw = bsqlite.Database.open_rw(schema_db)?
+        let exec_result: Result<(), bsqlite.Error> = try {
+            let _ = raw.exec("PRAGMA user_version = 2")?
+            .Ok(())
+        } catch {
+            error => .Err(error)
+        }
+        bsqlite.Database.close(move raw)
+        match exec_result {
+            .Ok(()) => ()
+            .Err(error) => fail error
+        }
+        let schema_human = invoke(["list", "--db", schema_db.clone()])
+        assert schema_human.code == 1 && schema_human.stdout == ""
+        assert schema_human.stderr == "error: unsupported schema version 2\n"
+        let schema_json = invoke(["list", "--json", "--db", schema_db])
+        assert schema_json.code == 1 && schema_json.stdout == ""
+        assert schema_json.stderr == "{\"kind\":\"storage\",\"cmd\":\"btd list\",\"message\":\"unsupported schema version 2\"}\n"
+        let malformed_db = std.test.TempDir.join(tmp, "malformed/todos.db")?
+        std.sys.Fs.make_dir_all(std.path.parent(malformed_db) ?? "")?
+        let malformed_raw = bsqlite.Database.open_rw(malformed_db)?
+        let malformed_setup: Result<(), bsqlite.Error> = try {
+            let _ = malformed_raw.exec("CREATE TABLE todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT, status TEXT NOT NULL, created_at INTEGER NOT NULL)")?
+            let _ = malformed_raw.exec("CREATE TABLE todo_categories (todo_id INTEGER NOT NULL, category TEXT NOT NULL, PRIMARY KEY (todo_id, category))")?
+            let _ = malformed_raw.exec("INSERT INTO todos(id, title, description, status, created_at) VALUES(1, 'bad status', NULL, 'paused', 0)")?
+            let _ = malformed_raw.exec("PRAGMA user_version = 1")?
+            .Ok(())
+        } catch {
+            error => .Err(error)
+        }
+        bsqlite.Database.close(move malformed_raw)
+        match malformed_setup {
+            .Ok(()) => ()
+            .Err(error) => fail error
+        }
+        let malformed_human = invoke(["list", "--db", malformed_db.clone()])
+        assert malformed_human.code == 1 && malformed_human.stdout == ""
+        assert malformed_human.stderr.starts_with("error: ")
+        let malformed_json = invoke(["list", "--json", "--db", malformed_db])
+        assert malformed_json.code == 1 && malformed_json.stdout == ""
+        assert malformed_json.stderr.starts_with("{\"kind\":\"storage\",\"cmd\":\"btd list\",")
+        std.sys.Env.Test.unset("HOME")
+        std.sys.Env.Test.unset("BTD_DB")
+        std.sys.Env.Test.unset("XDG_DATA_HOME")
+        let home_human = invoke(["list"])
+        assert home_human.code == 1 && home_human.stdout == ""
+        assert home_human.stderr == "error: unable to resolve home directory\n"
+        let home_json = invoke(["--json", "list"])
+        assert home_json.code == 1 && home_json.stdout == ""
+        assert home_json.stderr == "{\"kind\":\"io_error\",\"cmd\":\"btd list\",\"message\":\"unable to resolve home directory\"}\n"
+    }
+}
+
+test "list human output escapes control characters and aligns Unicode display width" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.SystemFs } {
+        let tmp = std.test.TempDir.with_prefix("btd-list-rendering")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Env.Test.set("HOME", std.test.TempDir.path(tmp))
+        let db = std.test.TempDir.join(tmp, "todos.db")?
+        init_database(db)
+        std.sys.Clock.Test.advance(std.time.seconds(1_704_067_200))
+        let first = invoke(["create", "line1\nline2\tx\ry", "--db", db.clone()])
+        assert first.code == 0 && first.stderr == ""
+        let second = invoke(["create", "日本", "--db", db.clone()])
+        assert second.code == 0 && second.stderr == ""
+        let listed = invoke(["list", "--db", db])
+        assert listed.code == 0 && listed.stderr == ""
+        let want = "ID  Status  Title               Categories  Description  Created\n2   open    日本                -           -            2024-01-01 00:00:00Z\n1   open    line1\\nline2\\tx\\ry  -           -            2024-01-01 00:00:00Z\n"
+        assert listed.stdout == want
     }
 }
 
