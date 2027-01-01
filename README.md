@@ -13,7 +13,7 @@ A to-do app written in [Blood](https://blood-lang.org), built as a study project
 
 ## Current status
 
-The `todo` package implements the core Todo library and the local `btd` CLI, pinned to Blood `0.0.28` with locked dependencies. The core covers the Todo domain, a `TodoStore` storage boundary, a SQLite adapter built on `pkg/bsqlite`, and service use cases for adding, fetching, editing, deleting, completing, undoing, and listing Todos. The CLI runs in-process over `todo.service` and `TodoStore.Sqlite` through the `todo.main` entry point and `todo.cli.run` seam.
+The `todo` package implements the core Todo library and the local `btd` CLI, pinned to Blood `0.0.29` with locked dependencies. The core covers the Todo domain, a `TodoStore` storage boundary, a SQLite adapter built on `pkg/bsqlite`, and service use cases for adding, fetching, editing, deleting, completing, undoing, and listing Todos. The CLI runs in-process over `todo.service` and `TodoStore.Sqlite` through the `todo.main` entry point and `todo.cli.run` seam.
 
 The project does not include a TUI, HTTP API, server-backed client, in-memory store, or TLA+ model. Behavior-focused tests run against real temporary SQLite files and fixed clocks, pure domain tests include seeded property checks, and GitHub Actions runs the package verification gate.
 
@@ -80,7 +80,7 @@ graph TD
 
 ## Prerequisites
 
-- **Blood `0.0.28`** installed and available as `blood` (the root `package.blood` pins the toolchain and `package.lock` records locked packages).
+- **Blood `0.0.29`** installed and available as `blood` (the root `package.blood` pins the toolchain and `package.lock` records locked packages).
 - **Clang 16+** for native builds and tests, plus **`lld`** on Linux. On Ubuntu 24.04:
 
   ```sh
@@ -162,7 +162,7 @@ The guides are grounded in the implemented package:
 
 ## CI
 
-GitHub Actions runs on pull requests, pushes to `main`, and manual dispatch. The `Package checks` job uses `ubuntu-24.04`, installs Clang and `lld`, sets up Blood via `anomalyco/blood/.github/actions/setup-blood@v0.0.28`, runs `blood pkg fetch`, and then runs `blood check`, `blood lint`, `blood test`, the VM domain tests, `blood build todo.main -o btd`, and a `./btd --version` smoke check expecting `btd 0.1.0`. The workflow has read-only `contents` permission, a 15-minute timeout, and concurrency cancellation. See the [workflow commands guide](docs/guides/07-workflow-commands.md) for details.
+GitHub Actions runs on pull requests, pushes to `main`, and manual dispatch. The `Package checks` job uses `ubuntu-24.04`, installs Clang and `lld`, sets up Blood via `anomalyco/blood/.github/actions/setup-blood@v0.0.29`, runs `blood pkg fetch`, and then runs `blood check`, `blood lint`, `blood test`, the VM domain tests, `blood build todo.main -o btd`, and a `./btd --version` smoke check expecting `btd 0.1.0`. The workflow has read-only `contents` permission, a 15-minute timeout, and concurrency cancellation. See the [workflow commands guide](docs/guides/07-workflow-commands.md) for details.
 
 ## License
 
