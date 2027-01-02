@@ -47,3 +47,27 @@ _Avoid_: Query, search params
 **TodoError**:
 The domain failure variants callers handle instead of message text: EmptyTitle, DuplicateCategory, InvalidDate, NotFound, Storage.
 _Avoid_: Exception, error string, panic
+
+**Selection**:
+The Todo highlighted in the TUI list and acted on by list commands.
+_Avoid_: cursor, focus, current row
+
+**Focus**:
+The screen element receiving keyboard input.
+_Avoid_: selection, cursor
+
+**Text cursor**:
+Where typed text is inserted in a form field.
+_Avoid_: selection, focus
+
+**Modal**:
+A dialog that takes over the screen until it is answered or dismissed.
+_Avoid_: popup, overlay
+
+**Detail pane**:
+The area showing one Todo's full fields.
+_Avoid_: view
+
+**Form**:
+The screen where a Todo is created or edited field by field.
+_Avoid_: dialog, prompt
