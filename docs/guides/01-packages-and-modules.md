@@ -11,7 +11,7 @@ Package {
     name: "todo"
     version: "0.1.0"
     entry: "todo.main"
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
     caps: [.Clock, .Env, .Fs, .Random, .Stdio]
     deps: [
         Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
@@ -23,7 +23,7 @@ Package {
 ```
 
 - `entry` names the executable entry point, `todo.main`, built from `main.blood`.
-- `toolchain` pins the Blood compiler and standard library version. The repository uses Blood `0.0.29`.
+- `toolchain` pins the Blood compiler and standard library version. The repository uses Blood `0.0.30`.
 - `caps` limits the host capabilities available to the package: clock, environment, filesystem, randomness, and stdio. The `.Random` capability comes from the `bsqlite` dependency.
 - `deps` declares runtime packages. `bsqlite` supplies the pure-Blood SQLite engine, and its capability list records the effects it needs: clock, filesystem, randomness, and stdio.
 - `test_deps` declares test-only packages. `verify` provides seeded property checks and is not available to production code.

@@ -28,7 +28,7 @@ jobs:
           sudo apt-get install --yes clang lld
 
       - name: Setup Blood
-        uses: anomalyco/blood/.github/actions/setup-blood@v0.0.29
+        uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30
 
       - name: Fetch locked packages
         run: blood pkg fetch
